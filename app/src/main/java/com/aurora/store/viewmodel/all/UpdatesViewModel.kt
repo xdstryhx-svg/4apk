@@ -98,7 +98,7 @@ class UpdatesViewModel @Inject constructor(
 
     fun download(update: Update) {
         viewModelScope.launch {
-            if (hasSpaceFor(listOf(update), update.displayName)) {
+            if (hasSpaceFor(listOf(update))) {
                 downloadHelper.enqueueUpdate(update)
             }
         }
@@ -115,12 +115,12 @@ class UpdatesViewModel @Inject constructor(
         }
     }
 
-    private suspend fun hasSpaceFor(updates: List<Update>, appName: String? = null): Boolean {
-        val sizes = updates
+    private suspend fun hasSpaceFor(updates: List<Update>): Boolean {
+        val pending = updates
             .filter { downloadHelper.needsDownload(it.packageName, it.versionCode) }
-            .map { it.size }
+            .map { it.displayName to it.size }
 
-        val requirement = StorageUtil.check(context, sizes, appName)
+        val requirement = StorageUtil.checkQueue(context, pending)
         if (!requirement.isSufficient) _storageWarning.emit(requirement)
         return requirement.isSufficient
     }

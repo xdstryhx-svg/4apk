@@ -108,8 +108,7 @@ data class Update(
          * [canPatch] is false, DownloadWorker's `readPatchBase` refusing an app whose signing
          * certificate cannot be read. The estimate is optimistic: at download time a patch still
          * falls back to the whole file when the installed counterpart is missing or its hash is
-         * not the patch's base, when Play serves no `GZIPPED_BSDIFF` patch, or when storage is too
-         * short to apply it.
+         * not the patch's base, or when Play serves no `GZIPPED_BSDIFF` patch.
          */
         fun estimateDownloadSize(
             files: List<AppFile>,
