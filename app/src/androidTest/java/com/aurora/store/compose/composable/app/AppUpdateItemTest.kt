@@ -7,18 +7,23 @@ package com.aurora.store.compose.composable.app
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.test.platform.app.InstrumentationRegistry
 import com.aurora.store.IsolatedTest
 import com.aurora.store.R
+import com.aurora.store.data.model.DownloadStatus
+import com.aurora.store.data.room.download.Download
 import com.aurora.store.data.room.update.Update
+import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class)
@@ -55,5 +60,24 @@ class AppUpdateItemTest : IsolatedTest() {
 
         composeTestRule.onNodeWithText(context.getString(R.string.action_update))
             .assertIsFocused()
+    }
+
+    @Test
+    fun testFailedDownloadShowsReasonAndRetry() {
+        var retried = false
+        setContent {
+            AppUpdateItem(
+                update = update,
+                download = Download.fromUpdate(update).copy(status = DownloadStatus.FAILED),
+                errorMessage = "Server busy",
+                onUpdate = { retried = true }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Server busy").assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.action_retry))
+            .performClick()
+
+        assertThat(retried).isTrue()
     }
 }

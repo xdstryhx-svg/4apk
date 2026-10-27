@@ -21,6 +21,7 @@ import androidx.work.WorkRequest
 import com.aurora.extensions.TAG
 import com.aurora.gplayapi.model.App
 import com.aurora.store.AuroraApp
+import com.aurora.store.R
 import com.aurora.store.data.AccountRepository
 import com.aurora.store.data.event.InstallerEvent
 import com.aurora.store.data.installer.AppInstaller
@@ -37,16 +38,23 @@ import com.aurora.store.util.PathUtil
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
  * Helper class to work with the [DownloadWorker].
+ *
+ * A singleton: it keeps state that all its users share, like the reasons of failed downloads.
  */
+@Singleton
 class DownloadHelper @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloadDao: DownloadDao,
@@ -85,6 +93,25 @@ class DownloadHelper @Inject constructor(
 
     val pendingInstalls = downloadDao.pendingInstalls()
         .stateIn(AuroraApp.scope, SharingStarted.WhileSubscribed(), emptyList())
+
+    /**
+     * Reason of the last failure per package. Screens that were not showing the app when it
+     * failed (e.g. the Updates list while "Update all" walks through the queue) use it to explain
+     * a failed row instead of silently offering the action again. Cleared once the package is
+     * queued again or installed.
+     */
+    private val _failures = MutableStateFlow<Map<String, String>>(emptyMap())
+    val failures = _failures.asStateFlow()
+
+    private fun recordFailure(packageName: String, error: String?) {
+        val reason = error?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.download_failed)
+        _failures.update { it + (packageName to reason) }
+    }
+
+    private fun clearFailure(packageName: String) {
+        if (packageName in _failures.value) _failures.update { it - packageName }
+    }
 
     /**
      * One-shot read of the current download record for [packageName], if any.
@@ -166,6 +193,17 @@ class DownloadHelper @Inject constructor(
      */
     private fun observeInstalls() {
         AuroraApp.events.installerEvent.onEach { event ->
+            when (event) {
+                // A declined install prompt is the user's choice, not a failure to explain
+                is InstallerEvent.Failed -> if (!event.cancelled) {
+                    recordFailure(event.packageName, event.error)
+                }
+
+                is InstallerEvent.Installed -> clearFailure(event.packageName)
+
+                else -> {}
+            }
+
             val existing = getDownload(event.packageName) ?: return@onEach
             when (event) {
                 is InstallerEvent.Installing -> if (existing.status == DownloadStatus.COMPLETED) {
@@ -273,6 +311,7 @@ class DownloadHelper @Inject constructor(
      * gone, falls through and is (re)enqueued.
      */
     private suspend fun enqueue(download: Download) {
+        clearFailure(download.packageName)
         val existing = getDownload(download.packageName)
         if (existing != null && existing.versionCode == download.versionCode) {
             if (existing.canInstall(context)) {
@@ -303,6 +342,7 @@ class DownloadHelper @Inject constructor(
             return false
         }
         Log.i(TAG, "Re-triggering install for $packageName")
+        clearFailure(packageName)
         NotificationUtil.clearAppNotification(context, packageName)
         return runCatching {
             appInstaller.getPreferredInstaller(notifyOnFallback = true).install(existing)
@@ -333,6 +373,7 @@ class DownloadHelper @Inject constructor(
             return
         }
         Log.i(TAG, "Retrying download for $packageName")
+        clearFailure(packageName)
         downloadDao.updateStatus(packageName, DownloadStatus.QUEUED)
     }
 

@@ -39,6 +39,7 @@ fun AppUpdateItem(
     update: Update,
     download: Download? = null,
     isChecking: Boolean = false,
+    errorMessage: String? = null,
     onClick: () -> Unit = {},
     onUpdate: () -> Unit = {},
     onCancel: () -> Unit = {},
@@ -50,6 +51,7 @@ fun AppUpdateItem(
     val inProgress = isChecking ||
         (download != null && !download.isFinished && !download.isAwaitingInstall)
     val installing = download?.status == DownloadStatus.INSTALLING
+    val failed = download?.status == DownloadStatus.FAILED
     val shownSize = if (update.downloadSize > 0) update.downloadSize else update.size
     val progress = if (download?.status == DownloadStatus.DOWNLOADING) {
         download.progress.toFloat()
@@ -108,6 +110,15 @@ fun AppUpdateItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (failed) {
+                    Text(
+                        text = errorMessage ?: stringResource(R.string.download_failed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         when {
@@ -126,6 +137,12 @@ fun AppUpdateItem(
             inProgress -> {
                 OutlinedButton(onClick = onCancel) {
                     Text(stringResource(R.string.action_cancel))
+                }
+            }
+
+            failed -> {
+                Button(onClick = onUpdate) {
+                    Text(stringResource(R.string.action_retry))
                 }
             }
 
@@ -187,4 +204,28 @@ private fun AppUpdateItemDownloadingPreview() {
         progress = 45
     )
     AppUpdateItem(update = update, download = download)
+}
+
+@PreviewWrapper(ThemePreviewProvider::class)
+@Preview(showBackground = true)
+@Composable
+private fun AppUpdateItemFailedPreview() {
+    val update = Update(
+        packageName = "com.example.app",
+        versionCode = 100,
+        versionName = "1.0.0",
+        displayName = "Example App",
+        iconURL = "",
+        changelog = "",
+        id = 1,
+        developerName = "Developer",
+        size = 5_000_000,
+        updatedOn = "May 2025",
+        hasValidCert = true,
+        offerType = 1,
+        fileList = emptyList(),
+        sharedLibs = emptyList()
+    )
+    val download = Download.fromUpdate(update).copy(status = DownloadStatus.FAILED)
+    AppUpdateItem(update = update, download = download, errorMessage = "Server busy")
 }

@@ -46,6 +46,7 @@ fun UpdatesScreen(
     val updates by viewModel.updates.collectAsStateWithLifecycle()
     val ignoredUpdates by viewModel.ignoredUpdates.collectAsStateWithLifecycle()
     val downloads by viewModel.downloadsList.collectAsStateWithLifecycle()
+    val failures by viewModel.failures.collectAsStateWithLifecycle()
     val fetchingUpdates by viewModel.fetchingUpdates.collectAsStateWithLifecycle()
     val installing by viewModel.installing.collectAsStateWithLifecycle()
 
@@ -132,6 +133,7 @@ fun UpdatesScreen(
                                 update = update,
                                 download = download,
                                 isChecking = update.packageName in checkingPackages,
+                                errorMessage = failures[update.packageName],
                                 // Served from the Aurora OSS feed, not Play — there is
                                 // no app details page to open.
                                 onClick = {},
@@ -175,6 +177,7 @@ fun UpdatesScreen(
                         updateItems(
                             entries = mainEntries,
                             keyPrefix = "main",
+                            failures = failures,
                             onNavigateTo = onNavigateTo,
                             onRequestUpdate = onRequestUpdate,
                             onCancelUpdate = onCancelUpdate,
@@ -212,6 +215,7 @@ fun UpdatesScreen(
                         updateItems(
                             entries = approvalEntries,
                             keyPrefix = "approval",
+                            failures = failures,
                             onNavigateTo = onNavigateTo,
                             onRequestUpdate = onRequestUpdate,
                             onCancelUpdate = onCancelUpdate,
@@ -229,6 +233,7 @@ fun UpdatesScreen(
                         updateItems(
                             entries = incompatibleEntries,
                             keyPrefix = "incompatible",
+                            failures = failures,
                             onNavigateTo = onNavigateTo,
                             onRequestUpdate = onRequestUpdate,
                             onCancelUpdate = onCancelUpdate,
@@ -269,6 +274,7 @@ private fun Download?.isActive(): Boolean {
 private fun LazyListScope.updateItems(
     entries: List<Map.Entry<Update, Download?>>,
     keyPrefix: String,
+    failures: Map<String, String>,
     onNavigateTo: (Destination) -> Unit,
     onRequestUpdate: (Update) -> Unit,
     onCancelUpdate: (String) -> Unit,
@@ -282,6 +288,7 @@ private fun LazyListScope.updateItems(
             update = update,
             download = download,
             isChecking = update.packageName in checkingPackages,
+            errorMessage = failures[update.packageName],
             onClick = {
                 onNavigateTo(Destination.AppUpdate(update))
             },

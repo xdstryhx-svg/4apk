@@ -45,6 +45,7 @@ class UpdatesViewModel @Inject constructor(
     val storageWarning = _storageWarning.asSharedFlow()
 
     val downloadsList get() = downloadHelper.downloadsList
+    val failures get() = downloadHelper.failures
     val updates get() = updateHelper.updates
     val ignoredUpdates get() = updateHelper.ignoredUpdates
 
