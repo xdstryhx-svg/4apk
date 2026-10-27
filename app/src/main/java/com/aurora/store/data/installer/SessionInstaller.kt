@@ -115,6 +115,18 @@ class SessionInstaller @Inject constructor(
 
     companion object {
 
+        /**
+         * Sessions abandoned on purpose (user cancelled). The system still reports them as
+         * STATUS_FAILURE_ABORTED, which must not surface as a failed install.
+         */
+        private val abandonedSessions: MutableSet<Int> =
+            Collections.newSetFromMap(ConcurrentHashMap<Int, Boolean>())
+
+        /**
+         * Returns `true` (once) if [sessionId] was abandoned by Aurora itself.
+         */
+        fun consumeAbandoned(sessionId: Int): Boolean = abandonedSessions.remove(sessionId)
+
         val installerInfo: InstallerInfo
             get() = InstallerInfo(
                 id = 0,
@@ -178,7 +190,9 @@ class SessionInstaller @Inject constructor(
 
         Log.i(TAG, "Abandoning staged session(s) for $packageName")
         sessionSet.forEach {
+            if (it.sessionId in committedSessions) abandonedSessions.add(it.sessionId)
             runCatching { packageInstaller.abandonSession(it.sessionId) }
+                .onFailure { _ -> abandonedSessions.remove(it.sessionId) }
             committedSessions.remove(it.sessionId)
         }
         enqueuedSessions.remove(sessionSet)
@@ -271,7 +285,13 @@ class SessionInstaller @Inject constructor(
             val existingSessionInfo = packageInstaller.getSessionInfo(sessionInfo.sessionId)
             if (existingSessionInfo == null) {
                 Log.e(TAG, "Session ${sessionInfo.sessionId} is no longer valid.")
-                return removeFromInstallQueue(sessionInfo.packageName)
+                removeFromInstallQueue(sessionInfo.packageName)
+                // Report it, otherwise the download stays INSTALLING with nothing left to finish it
+                return postError(
+                    sessionInfo.packageName,
+                    context.getString(R.string.installer_status_failure),
+                    "Session ${sessionInfo.sessionId} is no longer valid"
+                )
             }
 
             commitSession(sessionInfo)
@@ -291,6 +311,8 @@ class SessionInstaller @Inject constructor(
         } catch (e: Exception) {
             committedSessions.remove(sessionInfo.sessionId)
             Log.e(TAG, "Error committing session: ${e.message}")
+            // Without a result the download would stay INSTALLING with no way to recover it
+            postError(sessionInfo.packageName, e.localizedMessage, e.stackTraceToString())
         } finally {
             removeFromInstallQueue(sessionInfo.packageName)
         }

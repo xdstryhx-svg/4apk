@@ -20,6 +20,7 @@ import com.aurora.store.data.installer.AppInstaller.Companion.ACTION_INSTALL_STA
 import com.aurora.store.data.installer.AppInstaller.Companion.EXTRA_DISPLAY_NAME
 import com.aurora.store.data.installer.AppInstaller.Companion.EXTRA_PACKAGE_NAME
 import com.aurora.store.data.installer.AppInstaller.Companion.EXTRA_VERSION_CODE
+import com.aurora.store.data.installer.SessionInstaller
 import com.aurora.store.data.installer.base.InstallerBase
 import com.aurora.store.data.model.DownloadStatus
 import com.aurora.store.data.room.download.DownloadDao
@@ -56,6 +57,15 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
                 TAG,
                 "$packageName ($versionCode) sessionId=$sessionId, status=$status, extra=$extra"
             )
+
+            // Aurora abandoned this session itself (the user cancelled it), nothing failed
+            if (status == PackageInstaller.STATUS_FAILURE_ABORTED &&
+                SessionInstaller.consumeAbandoned(sessionId)
+            ) {
+                Log.i(TAG, "Ignoring result of abandoned session $sessionId")
+                AuroraApp.enqueuedInstalls.remove(packageName)
+                return
+            }
 
             // If package was successfully installed, exit after notifying user and doing cleanup
             if (status == PackageInstaller.STATUS_SUCCESS) {

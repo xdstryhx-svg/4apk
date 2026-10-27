@@ -464,15 +464,29 @@ class DownloadHelper @Inject constructor(
      */
     suspend fun cancelAll(updatesOnly: Boolean = false) {
         // Cancel queued/completed downloads first to avoid triggering re-download and to give
-        // the user immediate feedback for items that already finished downloading. The actual
-        // OS-level install for COMPLETED entries is wrapped in NonCancellable inside the
-        // worker and cannot be aborted — if it succeeds, the update row is removed via
-        // InstallerEvent.Installed; if it fails, the user can re-trigger an update.
-        val cancellableStatuses = setOf(DownloadStatus.QUEUED, DownloadStatus.COMPLETED)
+        // the user immediate feedback for items that already finished downloading.
+        //
+        // INSTALLING rows are cancelled as well: the worker has long finished with them, so
+        // cancelling its work does nothing, and a session whose result never arrives (e.g. a
+        // confirmation prompt that could not be shown) would otherwise keep the row - and the
+        // "Cancel all" action - stuck forever. Abandoning the session ends a pending
+        // confirmation; an install the system is already finishing still reports back through
+        // InstallerEvent.Installed. The downloaded files are kept, so updating again only
+        // re-verifies them instead of downloading everything again.
+        val cancellableStatuses = setOf(
+            DownloadStatus.QUEUED,
+            DownloadStatus.COMPLETED,
+            DownloadStatus.INSTALLING
+        )
         downloadDao.downloads().firstOrNull()
             ?.filter { it.status in cancellableStatuses }
             ?.filter { if (updatesOnly) it.isInstalled else true }
             ?.forEach {
+                if (it.status == DownloadStatus.INSTALLING) {
+                    runCatching {
+                        appInstaller.getPreferredInstaller().cancelInstall(it.packageName)
+                    }
+                }
                 downloadDao.updateStatus(it.packageName, DownloadStatus.CANCELLED)
             }
 
