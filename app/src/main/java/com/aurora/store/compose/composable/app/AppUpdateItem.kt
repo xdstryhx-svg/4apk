@@ -57,50 +57,59 @@ fun AppUpdateItem(
         0f
     }
 
+    // The clickable area and the trailing action are siblings rather than parent and child: a
+    // D-pad focus search only looks for targets beyond the focused bounds, so a button nested
+    // inside a clickable row can never be reached with "right" on TVs or keyboards.
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(
-                horizontal = dimensionResource(R.dimen.spacing_medium),
-                vertical = dimensionResource(R.dimen.spacing_small)
-            ),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.requiredSize(dimensionResource(R.dimen.icon_size_medium))) {
-            AnimatedAppIcon(
-                modifier = Modifier.requiredSize(dimensionResource(R.dimen.icon_size_medium)),
-                iconUrl = update.iconURL,
-                inProgress = inProgress,
-                progress = progress
-            )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onClick)
+                .padding(
+                    start = dimensionResource(R.dimen.spacing_medium),
+                    top = dimensionResource(R.dimen.spacing_small),
+                    end = dimensionResource(R.dimen.spacing_small),
+                    bottom = dimensionResource(R.dimen.spacing_small)
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(modifier = Modifier.requiredSize(dimensionResource(R.dimen.icon_size_medium))) {
+                AnimatedAppIcon(
+                    modifier = Modifier.requiredSize(dimensionResource(R.dimen.icon_size_medium)),
+                    iconUrl = update.iconURL,
+                    inProgress = inProgress,
+                    progress = progress
+                )
+            }
+            Spacer(Modifier.width(dimensionResource(R.dimen.spacing_medium)))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = update.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = listOf(update.developerName, update.updatedOn)
+                        .filter { it.isNotBlank() }
+                        .joinToString("  •  "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${update.versionName}  •  ${CommonUtil.addSiPrefix(shownSize)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        Spacer(Modifier.width(dimensionResource(R.dimen.spacing_medium)))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = update.displayName,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = listOf(update.developerName, update.updatedOn)
-                    .filter { it.isNotBlank() }
-                    .joinToString("  •  "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${update.versionName}  •  ${CommonUtil.addSiPrefix(shownSize)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.width(dimensionResource(R.dimen.spacing_small)))
         when {
             onUnignore != null -> {
                 OutlinedButton(onClick = onUnignore) {
@@ -126,6 +135,7 @@ fun AppUpdateItem(
                 }
             }
         }
+        Spacer(Modifier.width(dimensionResource(R.dimen.spacing_medium)))
     }
 }
 
