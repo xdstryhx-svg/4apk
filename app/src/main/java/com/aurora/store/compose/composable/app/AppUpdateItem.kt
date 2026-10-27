@@ -43,6 +43,7 @@ fun AppUpdateItem(
     onClick: () -> Unit = {},
     onUpdate: () -> Unit = {},
     onCancel: () -> Unit = {},
+    onInstall: () -> Unit = {},
     onUnignore: (() -> Unit)? = null
 ) {
     // Only the INSTALLING status shows as "Installing"; a downloaded-but-not-installed
@@ -51,6 +52,9 @@ fun AppUpdateItem(
     val inProgress = isChecking ||
         (download != null && !download.isFinished && !download.isAwaitingInstall)
     val installing = download?.status == DownloadStatus.INSTALLING
+    // Downloaded, but the system still needs the user to confirm the install (or it was never
+    // shown, e.g. while Aurora was in the background): say so and offer to install it now.
+    val awaitingInstall = download?.isAwaitingInstall == true
     val failed = download?.status == DownloadStatus.FAILED
     val shownSize = if (update.downloadSize > 0) update.downloadSize else update.size
     val progress = if (download?.status == DownloadStatus.DOWNLOADING) {
@@ -110,12 +114,21 @@ fun AppUpdateItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (failed) {
-                    Text(
+                when {
+                    // A failed install keeps its files and waits again; still say why it failed
+                    failed || (awaitingInstall && errorMessage != null) -> Text(
                         text = errorMessage ?: stringResource(R.string.download_failed),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    awaitingInstall -> Text(
+                        text = stringResource(R.string.status_awaiting_install),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -137,6 +150,12 @@ fun AppUpdateItem(
             inProgress -> {
                 OutlinedButton(onClick = onCancel) {
                     Text(stringResource(R.string.action_cancel))
+                }
+            }
+
+            awaitingInstall -> {
+                Button(onClick = onInstall) {
+                    Text(stringResource(R.string.action_install))
                 }
             }
 
@@ -203,6 +222,30 @@ private fun AppUpdateItemDownloadingPreview() {
         status = DownloadStatus.DOWNLOADING,
         progress = 45
     )
+    AppUpdateItem(update = update, download = download)
+}
+
+@PreviewWrapper(ThemePreviewProvider::class)
+@Preview(showBackground = true)
+@Composable
+private fun AppUpdateItemAwaitingInstallPreview() {
+    val update = Update(
+        packageName = "com.example.app",
+        versionCode = 100,
+        versionName = "1.0.0",
+        displayName = "Example App",
+        iconURL = "",
+        changelog = "",
+        id = 1,
+        developerName = "Developer",
+        size = 5_000_000,
+        updatedOn = "May 2025",
+        hasValidCert = true,
+        offerType = 1,
+        fileList = emptyList(),
+        sharedLibs = emptyList()
+    )
+    val download = Download.fromUpdate(update).copy(status = DownloadStatus.AWAITING_INSTALL)
     AppUpdateItem(update = update, download = download)
 }
 

@@ -63,6 +63,26 @@ class AppUpdateItemTest : IsolatedTest() {
     }
 
     @Test
+    fun testAwaitingInstallOffersInstall() {
+        var installed = false
+        setContent {
+            AppUpdateItem(
+                update = update,
+                download = Download.fromUpdate(update)
+                    .copy(status = DownloadStatus.AWAITING_INSTALL),
+                onInstall = { installed = true }
+            )
+        }
+
+        composeTestRule.onNodeWithText(context.getString(R.string.status_awaiting_install))
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.action_install))
+            .performClick()
+
+        assertThat(installed).isTrue()
+    }
+
+    @Test
     fun testFailedDownloadShowsReasonAndRetry() {
         var retried = false
         setContent {
@@ -79,5 +99,26 @@ class AppUpdateItemTest : IsolatedTest() {
             .performClick()
 
         assertThat(retried).isTrue()
+    }
+
+    @Test
+    fun testFailedInstallShowsReasonAndInstall() {
+        // A failed install keeps its files, so the row waits again with Install
+        var installed = false
+        setContent {
+            AppUpdateItem(
+                update = update,
+                download = Download.fromUpdate(update)
+                    .copy(status = DownloadStatus.AWAITING_INSTALL),
+                errorMessage = "Installation failed",
+                onInstall = { installed = true }
+            )
+        }
+
+        composeTestRule.onNodeWithText("Installation failed").assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.action_install))
+            .performClick()
+
+        assertThat(installed).isTrue()
     }
 }

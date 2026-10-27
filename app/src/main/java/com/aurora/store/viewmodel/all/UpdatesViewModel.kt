@@ -116,4 +116,12 @@ class UpdatesViewModel @Inject constructor(
     fun cancelAll() {
         viewModelScope.launch { downloadHelper.cancelAll(true) }
     }
+
+    fun installPending(packageName: String) {
+        viewModelScope.launch { downloadHelper.installPending(packageName) }
+    }
+
+    fun installAllPending(packageNames: List<String>) {
+        downloadHelper.installAllPending(packageNames)
+    }
 }

@@ -39,9 +39,13 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -350,6 +354,32 @@ class DownloadHelper @Inject constructor(
         }.getOrElse {
             Log.e(TAG, "Failed to install $packageName", it)
             false
+        }
+    }
+
+    private var installAllJob: Job? = null
+
+    /**
+     * Installs downloads awaiting the user's confirmation one after another: the next install is
+     * only started once the previous one reported back, so the system shows a single
+     * confirmation at a time. Stops at the first failure, which includes the user declining.
+     */
+    fun installAllPending(packageNames: List<String>) {
+        installAllJob?.cancel()
+        installAllJob = AuroraApp.scope.launch {
+            for (packageName in packageNames) {
+                val outcome = async(start = CoroutineStart.UNDISPATCHED) {
+                    AuroraApp.events.installerEvent.first {
+                        it.packageName == packageName &&
+                            (it is InstallerEvent.Installed || it is InstallerEvent.Failed)
+                    }
+                }
+                if (!installPending(packageName)) {
+                    outcome.cancel()
+                    continue
+                }
+                if (outcome.await() is InstallerEvent.Failed) break
+            }
         }
     }
 
