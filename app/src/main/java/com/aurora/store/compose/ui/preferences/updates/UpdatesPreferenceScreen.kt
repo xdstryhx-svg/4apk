@@ -116,7 +116,7 @@ private fun ScreenContent(
         mutableStateOf(Preferences.getBoolean(context, PREFERENCE_UPDATES_EXTENDED))
     }
     var warnTrackers by remember {
-        mutableStateOf(Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, false))
+        mutableStateOf(Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, true))
     }
     var warnPermissions by remember {
         mutableStateOf(

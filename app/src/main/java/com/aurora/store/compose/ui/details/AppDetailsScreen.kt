@@ -392,7 +392,7 @@ private fun ScreenContentApp(
     var showRestartDialog by remember { mutableStateOf(false) }
     var showAccountPicker by remember { mutableStateOf(false) }
     val warnTrackers = remember {
-        Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, false)
+        Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, true)
     }
     var trackerWarning by remember { mutableStateOf<List<ExodusTracker>?>(null) }
     val warnPermissions = remember {

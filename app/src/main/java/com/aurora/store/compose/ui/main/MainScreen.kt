@@ -156,7 +156,7 @@ fun MainScreen(
     }
 
     fun checkTrackersThenUpdate(update: Update) {
-        if (!Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, false)) {
+        if (!Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, true)) {
             performUpdate(update)
             return
         }
