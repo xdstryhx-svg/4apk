@@ -20,6 +20,8 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * Starts the updates the user asks for: their tracker checks ([checks]), their downloads, and the
@@ -43,11 +45,16 @@ class UpdateStarter @Inject constructor(
     /** Updates that could not start for lack of storage, for the screen that is open */
     val storageWarning = _storageWarning.asSharedFlow()
 
+    // Exodus Privacy is asked for a few apps at a time when "Update all" checks many updates.
+    private val trackerChecks = Semaphore(4)
+
     /** The tracker checks before updates are downloaded */
     val checks = UpdateChecks(
         scope = scope,
         downloads = downloadHelper.downloadsList,
         newTrackers = ::newTrackers,
+        hasSpaceForAll = ::hasSpaceFor,
+        enqueueChecked = ::enqueueChecked,
         download = ::download
     )
 
@@ -68,10 +75,20 @@ class UpdateStarter @Inject constructor(
     }
 
     private suspend fun newTrackers(update: Update): List<ExodusTracker> =
-        exodusRepository.newTrackers(
-            update.packageName,
-            PackageUtil.getInstalledVersionCode(context, update.packageName)
-        )
+        trackerChecks.withPermit {
+            exodusRepository.newTrackers(
+                update.packageName,
+                PackageUtil.getInstalledVersionCode(context, update.packageName)
+            )
+        }
+
+    /**
+     * Enqueues an update of "Update all" whose storage [hasSpaceFor] already checked. Returns
+     * once it is in the queue, so the update below is not enqueued before it.
+     */
+    private suspend fun enqueueChecked(update: Update) {
+        downloadHelper.enqueueUpdate(update)
+    }
 
     private suspend fun hasSpaceFor(updates: List<Update>): Boolean {
         val pending = updates

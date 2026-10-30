@@ -24,6 +24,7 @@ import com.aurora.gplayapi.android.InstalledPatchBase
 import com.aurora.gplayapi.model.App
 import com.aurora.gplayapi.model.InstalledApp
 import com.aurora.store.BuildConfig
+import com.aurora.store.data.ExodusRepository
 import com.aurora.store.data.helper.DownloadHelper
 import com.aurora.store.data.helper.UpdateHelper
 import com.aurora.store.data.installer.AppInstaller
@@ -45,6 +46,7 @@ import com.aurora.store.util.Preferences
 import com.aurora.store.util.Preferences.PREFERENCE_SELF_UPDATE_ENABLED
 import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_AUTO
 import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_LAST_CHECKED
+import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_WARN_TRACKERS
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.Locale
@@ -79,6 +81,7 @@ class UpdateWorker @AssistedInject constructor(
     private val authProvider: AuthProvider,
     tokenProvider: GoogleAccountTokenProvider,
     private val playClient: PlayClient,
+    private val exodusRepository: ExodusRepository,
     @Assisted private val context: Context,
     @Assisted workerParams: WorkerParameters
 ) : AuthWorker(authProvider, tokenProvider, context, workerParams) {
@@ -105,6 +108,9 @@ class UpdateWorker @AssistedInject constructor(
             Preferences.PREFERENCE_UPDATES_WARN_PERMISSIONS,
             false
         )
+
+    private val isWarnTrackersEnabled: Boolean
+        get() = Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, false)
 
     private val isFDroidFilterEnabled: Boolean
         get() = Preferences.getBoolean(context, Preferences.PREFERENCE_FILTER_FDROID)
@@ -182,9 +188,13 @@ class UpdateWorker @AssistedInject constructor(
             val filteredUpdates = updates
                 .filter { it.hasValidCert }
                 .filterNot { it.isSelfUpdate(context) }
+                // An update that adds trackers is held back like one that requests new
+                // permissions: it is notified, and updating it in the app shows the warning.
+                // Exodus Privacy is only asked about updates that could be installed silently.
                 .partition {
                     AppInstaller.canInstallSilently(context, it.packageName, it.targetSdk) &&
-                        !(isWarnPermissionsEnabled && it.newPermissions.isNotEmpty())
+                        !(isWarnPermissionsEnabled && it.newPermissions.isNotEmpty()) &&
+                        !(isWarnTrackersEnabled && addsTrackers(it))
                 }
 
             // Notify about apps that cannot be auto-updated
@@ -351,6 +361,11 @@ class UpdateWorker @AssistedInject constructor(
         Log.i(TAG, "No self-updates found!")
         return@withContext null
     }
+
+    private suspend fun addsTrackers(update: Update): Boolean = exodusRepository.newTrackers(
+        update.packageName,
+        PackageUtil.getInstalledVersionCode(context, update.packageName)
+    ).isNotEmpty()
 
     private fun notifyUpdates(updates: List<Update>) {
         with(context.getSystemService<NotificationManager>()!!) {

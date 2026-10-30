@@ -25,8 +25,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Test
 
 /**
- * The checks of a single update. Opening app details takes the main screen out of the
- * composition: checks that ran in its scope ended there. Each test starts the checks
+ * The checks of "Update all" and of a single update. Opening app details takes the main screen
+ * out of the composition: checks that ran in its scope ended there. Each test starts the checks
  * from a coroutine of the main screen and ends that scope, as leaving the screen does.
  */
 class UpdateChecksTest {
@@ -71,6 +71,7 @@ class UpdateChecksTest {
     private fun CoroutineScope.newScope() =
         CoroutineScope(coroutineContext.minusKey(Job) + SupervisorJob())
 
+    private val enqueued = MutableStateFlow(emptyList<String>())
     private val downloaded = MutableStateFlow(emptyList<String>())
     private val downloads = MutableStateFlow(emptyList<Download>())
 
@@ -81,8 +82,35 @@ class UpdateChecksTest {
         scope = scope,
         downloads = downloads,
         newTrackers = newTrackers,
+        hasSpaceForAll = { true },
+        enqueueChecked = { update -> enqueued.update { it + update.packageName } },
         download = { update -> downloaded.update { it + update.packageName } }
     )
+
+    @Test
+    fun updateAllRunsOnWhenTheScreenThatStartedItIsGone() = runBlocking<Unit> {
+        val app = newScope()
+        val screen = newScope()
+        val slowCheck = CompletableDeferred<List<ExodusTracker>>()
+        val checking = CompletableDeferred<Unit>()
+        val checks = updateChecks(app) {
+            if (it.packageName == "a") {
+                checking.complete(Unit)
+                slowCheck.await()
+            } else {
+                emptyList()
+            }
+        }
+
+        screen.launch { checks.updateAll(listOf(update("a"), update("b"))) }
+        withTimeout(5_000) { checking.await() }
+        screen.cancel()
+        slowCheck.complete(emptyList())
+
+        withTimeoutOrNull(2_000) { enqueued.first { it.size == 2 } }
+        assertThat(enqueued.value).containsExactly("a", "b").inOrder()
+        app.cancel()
+    }
 
     @Test
     fun aSingleCheckRunsOnWhenTheScreenThatStartedItIsGone() = runBlocking<Unit> {
@@ -103,6 +131,80 @@ class UpdateChecksTest {
         withTimeoutOrNull(2_000) { downloaded.first { it.isNotEmpty() } }
         assertThat(downloaded.value).containsExactly("a")
         app.cancel()
+    }
+
+    @Test
+    fun aScreenComingBackShowsTheChecksStillRunningAndCancelsOne() = runBlocking<Unit> {
+        val app = newScope()
+        val screen = newScope()
+        val slowChecks = mapOf(
+            "a" to CompletableDeferred<List<ExodusTracker>>(),
+            "b" to CompletableDeferred()
+        )
+        val checking = CompletableDeferred<Unit>()
+        val checks = updateChecks(app) {
+            if (it.packageName == "b") checking.complete(Unit)
+            slowChecks[it.packageName]?.await() ?: emptyList()
+        }
+
+        screen.launch { checks.updateAll(listOf(update("a"), update("b"), update("c"))) }
+        withTimeout(5_000) { checking.await() }
+        screen.cancel()
+
+        // Back from app details, the main screen is composed anew and reads the checks again
+        assertThat(checks.checking.value).containsExactly("a", "b", "c")
+        checks.cancel("b")
+        assertThat(checks.checking.value).containsExactly("a", "c")
+
+        slowChecks.getValue("a").complete(emptyList())
+        withTimeoutOrNull(2_000) { enqueued.first { it.size == 2 } }
+        assertThat(enqueued.value).containsExactly("a", "c").inOrder()
+        app.cancel()
+    }
+
+    @Test
+    fun anUpdateAddingTrackersFoundOnceTheScreenIsGoneWaitsForConfirmation() = runBlocking<Unit> {
+        val app = newScope()
+        val screen = newScope()
+        val tracker = ExodusTracker(name = "Example tracker")
+        val slowCheck = CompletableDeferred<List<ExodusTracker>>()
+        val checking = CompletableDeferred<Unit>()
+        val checks = updateChecks(app) {
+            checking.complete(Unit)
+            slowCheck.await()
+        }
+
+        screen.launch { checks.updateAll(listOf(update("a"))) }
+        withTimeout(5_000) { checking.await() }
+        screen.cancel()
+        slowCheck.complete(listOf(tracker))
+
+        withTimeoutOrNull(2_000) { checks.held.first { it.isNotEmpty() } }
+        assertThat(checks.held.value).containsExactly(update("a") to listOf(tracker))
+        // Its row keeps showing the check until the question is answered
+        assertThat(checks.checking.value).containsExactly("a")
+        app.cancel()
+    }
+
+    @Test
+    fun checksEndWithTheirScope() = runBlocking<Unit> {
+        val app = newScope()
+        val screen = newScope()
+        val slowCheck = CompletableDeferred<List<ExodusTracker>>()
+        val checking = CompletableDeferred<Unit>()
+        val checks = updateChecks(app) {
+            checking.complete(Unit)
+            slowCheck.await()
+        }
+
+        screen.launch { checks.updateAll(listOf(update("a"))) }
+        withTimeout(5_000) { checking.await() }
+        app.cancel()
+        slowCheck.complete(emptyList())
+
+        withTimeoutOrNull(500) { enqueued.first { it.isNotEmpty() } }
+        assertThat(enqueued.value).isEmpty()
+        screen.cancel()
     }
 
     @Test
@@ -127,6 +229,29 @@ class UpdateChecksTest {
     }
 
     @Test
+    fun cancelAllEndsEveryCheckAndDropsTheUpdatesWaitingForConfirmation() = runBlocking<Unit> {
+        val app = newScope()
+        val screen = newScope()
+        val tracker = ExodusTracker(name = "Example tracker")
+        val slowCheck = CompletableDeferred<List<ExodusTracker>>()
+        val checks = updateChecks(app) {
+            if (it.packageName == "a") listOf(tracker) else slowCheck.await()
+        }
+
+        screen.launch { checks.updateAll(listOf(update("a"), update("b"))) }
+        withTimeout(5_000) { checks.held.first { it.isNotEmpty() } }
+        checks.cancelAll()
+        slowCheck.complete(emptyList())
+
+        assertThat(checks.checking.value).isEmpty()
+        assertThat(checks.held.value).isEmpty()
+        withTimeoutOrNull(500) { enqueued.first { it.isNotEmpty() } }
+        assertThat(enqueued.value).isEmpty()
+        screen.cancel()
+        app.cancel()
+    }
+
+    @Test
     fun aRowShowsItsCheckUntilItsDownloadShows() = runBlocking<Unit> {
         val app = newScope()
         val screen = newScope()
@@ -140,6 +265,30 @@ class UpdateChecksTest {
         downloads.value = listOf(download("a"))
         withTimeoutOrNull(2_000) { checks.checking.first { it.isEmpty() } }
         assertThat(checks.checking.value).isEmpty()
+        screen.cancel()
+        app.cancel()
+    }
+
+    @Test
+    fun answeringTheTrackerQuestionMovesOnToTheNextOne() = runBlocking<Unit> {
+        val app = newScope()
+        val screen = newScope()
+        val tracker = ExodusTracker(name = "Example tracker")
+        val checks = updateChecks(app) { listOf(tracker) }
+
+        screen.launch { checks.updateAll(listOf(update("a"), update("b"))) }
+        withTimeout(5_000) { checks.held.first { it.size == 2 } }
+
+        // Declined: nothing is downloaded, and the row offers the update again
+        checks.declined(update("a"))
+        assertThat(checks.held.value.map { it.first.packageName }).containsExactly("b")
+        assertThat(checks.checking.value).containsExactly("b")
+
+        // Confirmed: downloaded, and the row shows the check until the download takes over
+        checks.confirmed(update("b"))
+        assertThat(checks.held.value).isEmpty()
+        assertThat(downloaded.value).containsExactly("b")
+        assertThat(checks.checking.value).containsExactly("b")
         screen.cancel()
         app.cancel()
     }

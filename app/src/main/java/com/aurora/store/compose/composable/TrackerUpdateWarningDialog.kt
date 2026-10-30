@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,6 +25,7 @@ import com.aurora.store.data.model.ExodusTracker
 @Composable
 fun TrackerUpdateWarningDialog(
     trackers: List<ExodusTracker>,
+    appName: String? = null,
     onConfirm: () -> Unit = {},
     onDismiss: () -> Unit = {}
 ) {
@@ -34,6 +36,8 @@ fun TrackerUpdateWarningDialog(
             Column {
                 Text(stringResource(R.string.tracker_warning_desc))
                 Spacer(Modifier.height(dimensionResource(R.dimen.spacing_small)))
+                // Needed once updates are confirmed one after another after "Update all"
+                appName?.let { Text(text = it, style = MaterialTheme.typography.titleSmall) }
                 trackers.forEach { tracker ->
                     Text("• ${tracker.name}")
                 }
@@ -57,6 +61,7 @@ fun TrackerUpdateWarningDialog(
 @Composable
 private fun TrackerUpdateWarningDialogPreview() {
     TrackerUpdateWarningDialog(
+        appName = "Example",
         trackers = listOf(
             ExodusTracker(name = "Google AdMob"),
             ExodusTracker(name = "Google Firebase Analytics")

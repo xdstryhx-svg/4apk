@@ -20,8 +20,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * The tracker checks that run before updates are downloaded, with what their rows show of them
- * and the updates waiting for the user to confirm their new trackers.
+ * The tracker checks that run before updates are downloaded, for a single update and for
+ * "Update all", with what their rows show of them and the updates waiting for the user to
+ * confirm their new trackers.
  *
  * They run in [scope], the app's (see [UpdateStarter]), and not in the main screen's: opening app
  * details takes the main screen out of the composition, which ended the checks still running
@@ -32,6 +33,8 @@ class UpdateChecks(
     private val scope: CoroutineScope,
     downloads: Flow<List<Download>>,
     private val newTrackers: suspend (Update) -> List<ExodusTracker>,
+    private val hasSpaceForAll: suspend (List<Update>) -> Boolean,
+    private val enqueueChecked: suspend (Update) -> Unit,
     private val download: (Update) -> Unit
 ) {
     private val jobs = mutableMapOf<String, Job>()
@@ -69,9 +72,34 @@ class UpdateChecks(
         publish()
     }
 
+    /**
+     * Checks [updates] for new trackers and enqueues them in their order, see
+     * [checkTrackersOneByOne]. The storage permission is asked for by the caller.
+     */
+    fun updateAll(updates: List<Update>) {
+        jobs.putAll(
+            scope.checkTrackersOneByOne(
+                updates = updates,
+                hasSpace = { hasSpaceForAll(updates) },
+                newTrackers = newTrackers,
+                onClean = enqueueChecked,
+                onNewTrackers = ::hold
+            )
+        )
+        publish()
+    }
+
     /** Cancels the check of [packageName], and its row offers the update again */
     fun cancel(packageName: String) {
         jobs.remove(packageName)?.cancel()
+        publish()
+    }
+
+    /** Cancels every check and drops the updates waiting for confirmation */
+    fun cancelAll() {
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        _held.value = emptyList()
         publish()
     }
 

@@ -140,6 +140,20 @@ fun MainScreen(
         }
     }
 
+    /**
+     * With the tracker warning on, each update is checked first, a few at a time, and each row
+     * shows its check and can cancel it. An update that adds no trackers is downloaded once its
+     * own check and those of the updates above it are done, so the list is downloaded from the
+     * top; the others wait for the same confirmation as a single update.
+     */
+    fun performUpdateAll(updates: List<Update>) {
+        if (!Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, false)) {
+            updatesViewModel.downloadAll(updates)
+        } else {
+            checks.updateAll(updates)
+        }
+    }
+
     if (networkStatus == NetworkStatus.UNAVAILABLE) {
         NetworkScreen()
         return
@@ -293,7 +307,7 @@ fun MainScreen(
                                             )
                                         )
                                     }
-                                    updatesViewModel.downloadAll(toUpdate)
+                                    performUpdateAll(toUpdate)
                                 }
                             },
                             onCancelUpdate = { packageName ->
@@ -307,7 +321,10 @@ fun MainScreen(
                                     checks.cancel(packageName)
                                 }
                             },
-                            onCancelAll = { updatesViewModel.cancelAll() },
+                            onCancelAll = {
+                                checks.cancelAll()
+                                updatesViewModel.cancelAll()
+                            },
                             checkingPackages = checkingPackages
                         )
                     }
@@ -330,6 +347,7 @@ fun MainScreen(
     heldUpdates.firstOrNull()?.let { (update, trackers) ->
         TrackerUpdateWarningDialog(
             trackers = trackers,
+            appName = update.displayName,
             onConfirm = { checks.confirmed(update) },
             onDismiss = { checks.declined(update) }
         )
