@@ -86,7 +86,7 @@ fun UpdatesScreen(
                 entry.key.isSelfUpdate(context) -> self += entry
                 entry.value?.isStoredAsAwaiting() == true -> awaiting += entry
                 entry.key.isIncompatible -> incompatible += entry
-                entry.key.requiresOwnershipTransfer(context) -> approval += entry
+                entry.key.requiresApproval(context) -> approval += entry
                 else -> main += entry
             }
         }

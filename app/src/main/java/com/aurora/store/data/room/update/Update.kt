@@ -6,6 +6,7 @@
 package com.aurora.store.data.room.update
 
 import android.content.Context
+import android.content.pm.InstallSourceInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Parcelable
@@ -15,6 +16,8 @@ import androidx.room.PrimaryKey
 import com.aurora.gplayapi.model.App
 import com.aurora.gplayapi.model.AppFile
 import com.aurora.store.BuildConfig
+import com.aurora.store.data.installer.AppInstaller
+import com.aurora.store.data.model.Installer
 import com.aurora.store.data.room.AppFileParceler
 import com.aurora.store.data.room.download.SharedLib
 import com.aurora.store.util.CertUtil
@@ -146,24 +149,32 @@ data class Update(
         PackageUtil.isInstalled(context, packageName, versionCode)
 
     /**
-     * Update ownership was introduced in Android 14 (API 34) via
-     * [android.content.pm.PackageInstaller.SessionParams.setRequestUpdateOwnership]; if a
-     * different installer holds it, the OS shows a transfer-approval dialog at install time.
-     * Below API 34 the concept does not exist, so this returns false. We also return false when
-     * no installer has claimed ownership (`updateOwnerPackageName == null`) since no transfer
-     * prompt is shown in that case.
+     * Whether Android will ask the user to approve this update when Aurora installs it.
+     *
+     * Since Android 12 (API 31), a session installer may only update an app silently if it is
+     * the app's installer of record
+     * ([android.content.pm.PackageInstaller.SessionParams.setRequireUserAction]), so an app
+     * installed by anyone else (e.g. over adb, or before Aurora was reinstalled) gets a
+     * confirmation prompt. Android 14 (API 34) added update ownership
+     * ([android.content.pm.PackageInstaller.SessionParams.setRequestUpdateOwnership]); if a
+     * different installer holds it, the OS shows a transfer-approval dialog instead. Root and
+     * Shizuku installs are not prompted. Below API 31 every update is confirmed, so none is
+     * singled out and this returns false.
      */
-    fun requiresOwnershipTransfer(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+    fun requiresApproval(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
         if (isSelfUpdate(context)) return false
-        return updateOwnerOnApi34(context.packageManager)?.let {
-            it != BuildConfig.APPLICATION_ID
-        } ?: false
+        val installSource = installSource(context.packageManager) ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            installSource.updateOwnerPackageName?.let { return it != BuildConfig.APPLICATION_ID }
+        }
+        return AppInstaller.getCurrentInstaller(context) == Installer.SESSION &&
+            installSource.installingPackageName != BuildConfig.APPLICATION_ID
     }
 
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun updateOwnerOnApi34(packageManager: PackageManager): String? = try {
-        packageManager.getInstallSourceInfo(packageName).updateOwnerPackageName
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun installSource(packageManager: PackageManager): InstallSourceInfo? = try {
+        packageManager.getInstallSourceInfo(packageName)
     } catch (_: PackageManager.NameNotFoundException) {
         null
     }
