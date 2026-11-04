@@ -5,9 +5,14 @@
 
 package com.aurora.store.data.providers
 
+import android.content.Context
+import androidx.core.content.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.aurora.gplayapi.device.DeviceProfile
 import com.aurora.gplayapi.device.DeviceRegistry
+import com.aurora.store.util.Preferences
+import com.aurora.store.util.Preferences.PREFERENCE_LANGUAGES
 import com.google.common.truth.Truth.assertThat
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -35,10 +40,17 @@ class AuthProviderTest {
 
     private lateinit var devices: List<Properties>
 
+    private val context: Context
+        get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    // The user's language list, put back after each test
+    private lateinit var storedLanguages: String
+
     @Before
     fun setup() {
         hiltAndroidRule.inject()
-        spoofProvider.removeSpoofLocale()
+        storedLanguages = Preferences.getString(context, PREFERENCE_LANGUAGES)
+        spoofProvider.setLanguages(listOf(Locale.getDefault()))
         spoofProvider.removeSpoofDeviceProperties()
         devices = spoofProvider.availableSpoofDeviceProperties
         assertThat(devices.size).isAtLeast(2)
@@ -46,7 +58,14 @@ class AuthProviderTest {
 
     @After
     fun tearDown() {
-        spoofProvider.removeSpoofLocale()
+        // Written at once: the test process is killed as soon as the run ends
+        Preferences.getPrefs(context).edit(commit = true) {
+            if (storedLanguages.isBlank()) {
+                remove(PREFERENCE_LANGUAGES)
+            } else {
+                putString(PREFERENCE_LANGUAGES, storedLanguages)
+            }
+        }
         spoofProvider.removeSpoofDeviceProperties()
     }
 
@@ -84,7 +103,7 @@ class AuthProviderTest {
     @Test
     fun sessionBuiltForAnotherLocaleIsRejected() {
         spoofProvider.setSpoofDeviceProperties(devices.first())
-        spoofProvider.setSpoofLocale(Locale.JAPAN)
+        spoofProvider.setLanguages(listOf(Locale.JAPAN))
 
         assertThat(
             authProvider.matchesActiveSpoof(deviceFor(devices.first()), Locale.getDefault())
