@@ -21,10 +21,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +50,7 @@ import coil3.request.crossfade
 import com.aurora.store.R
 import com.aurora.store.compose.navigation.Destination
 import com.aurora.store.viewmodel.commons.MoreViewModel
+import kotlinx.coroutines.flow.first
 
 private data class MoreItem(
     @StringRes val titleRes: Int,
@@ -77,15 +86,40 @@ fun MoreSheet(
         MoreItem(R.string.title_about, R.drawable.ic_menu_about) { onNavigateTo(Destination.About) }
     )
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    // A tap while the sheet is still sliding in lands on the scrim, which closed the sheet, or on
+    // an entry gliding past the finger. Both are ignored until the sheet has arrived: once it
+    // stops rising, at the turn of its overshoot or when it stops. Waiting for the animation to
+    // settle instead would also swallow taps on a sheet that already looks still.
+    var hasArrived by remember { mutableStateOf(false) }
+    LaunchedEffect(sheetState) {
+        var start = Float.NaN
+        var highest = Float.POSITIVE_INFINITY
+        snapshotFlow {
+            runCatching { sheetState.requireOffset() }.getOrNull() to sheetState.currentValue
+        }.first { (offset, value) ->
+            if (offset == null) return@first value == SheetValue.Expanded
+            if (start.isNaN()) start = offset
+            val stoppedRising = highest < start && offset >= highest
+            highest = minOf(highest, offset)
+            stoppedRising || value == SheetValue.Expanded
+        }
+        hasArrived = true
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnClickOutside = hasArrived)
     ) {
         AccountHeader(
             viewModel = viewModel,
             onNavigateToAccounts = {
-                onNavigateTo(Destination.Accounts)
-                onDismiss()
+                if (hasArrived) {
+                    onNavigateTo(Destination.Accounts)
+                    onDismiss()
+                }
             }
         )
 
@@ -108,8 +142,10 @@ fun MoreSheet(
                     label = { Text(stringResource(item.titleRes)) },
                     selected = false,
                     onClick = {
-                        item.onClick()
-                        onDismiss()
+                        if (hasArrived) {
+                            item.onClick()
+                            onDismiss()
+                        }
                     }
                 )
             }
@@ -134,8 +170,10 @@ fun MoreSheet(
                     label = { Text(stringResource(item.titleRes)) },
                     selected = false,
                     onClick = {
-                        item.onClick()
-                        onDismiss()
+                        if (hasArrived) {
+                            item.onClick()
+                            onDismiss()
+                        }
                     }
                 )
             }
