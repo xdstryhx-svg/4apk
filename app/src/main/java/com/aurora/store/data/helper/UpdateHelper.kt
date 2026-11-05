@@ -19,6 +19,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.aurora.extensions.TAG
+import com.aurora.extensions.sortedByLabel
 import com.aurora.store.AuroraApp
 import com.aurora.store.BuildConfig
 import com.aurora.store.data.event.BusEvent
@@ -103,6 +104,7 @@ class UpdateHelper @Inject constructor(
 
     private val filteredUpdates = updateDao.updates()
         .map { list -> if (!isExtendedUpdateEnabled) list.filter { it.hasValidCert } else list }
+        .map { list -> list.sortedByLabel { it.displayName } }
 
     /**
      * Updates surfaced to the UI / notifications. Updates muted by the user via
