@@ -421,7 +421,7 @@
     <string name="updates_incompatible_header">Incompatible updates</string>
     <string name="updates_incompatible_desc">These system app updates cannot be installed on this OS</string>
     <string name="updates_approval_header">Updates requiring approval</string>
-    <string name="updates_approval_desc">These apps were not installed by Aurora. Updating them prompts to transfer app update ownership.</string>
+    <string name="updates_approval_desc">Installed from another source, or can\'t be updated in the background.</string>
     <string name="updates_app_details">Details</string>
     <string name="updates_ignored_header">Ignored</string>
     <string name="updates_ignored_desc">These updates are hidden until you unignore them</string>

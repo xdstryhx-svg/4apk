@@ -51,6 +51,7 @@ fun UpdatesScreen(
     val failures by viewModel.failures.collectAsStateWithLifecycle()
     val fetchingUpdates by viewModel.fetchingUpdates.collectAsStateWithLifecycle()
     val installing by viewModel.installing.collectAsStateWithLifecycle()
+    val alwaysPrompted by viewModel.alwaysPrompted.collectAsStateWithLifecycle()
 
     val updateMap = remember(updates, downloads, installing) {
         updates?.associateWith { update ->
@@ -67,7 +68,7 @@ fun UpdatesScreen(
         }
     }
 
-    val groupedUpdates = remember(updateMap, downloads) {
+    val groupedUpdates = remember(updateMap, downloads, alwaysPrompted) {
         // A confirmed install keeps its stored AWAITING_INSTALL status while it runs and is only
         // shown as installing, so group by the stored status to keep its row in place.
         val awaitingDownloads = downloads.filter { it.isAwaitingInstall }
@@ -86,7 +87,10 @@ fun UpdatesScreen(
                 entry.key.isSelfUpdate(context) -> self += entry
                 entry.value?.isStoredAsAwaiting() == true -> awaiting += entry
                 entry.key.isIncompatible -> incompatible += entry
-                entry.key.requiresApproval(context) -> approval += entry
+                // Android asks for these too: Aurora isn't their installer, or Android can't
+                // read their target SDK
+                entry.key.requiresApproval(context) ||
+                    entry.key.packageName in alwaysPrompted -> approval += entry
                 else -> main += entry
             }
         }

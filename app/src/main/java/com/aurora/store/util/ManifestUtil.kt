@@ -7,7 +7,10 @@ package com.aurora.store.util
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import com.aurora.store.data.installer.AppInstaller
+import com.aurora.store.data.model.Installer
 import java.util.concurrent.ConcurrentHashMap
 import org.xmlpull.v1.XmlPullParser
 
@@ -43,6 +46,17 @@ object ManifestUtil {
         return cache.getOrPut(path) {
             hasSessionReadableTargetSdk(context.packageManager, path) ?: true
         }
+    }
+
+    /**
+     * Those of [packageNames] that Android asks about on every update through the session
+     * installer although Aurora installed them, because it can't read their target SDK. Empty
+     * below Android 12, where every session install asks anyway, and with other installers.
+     */
+    fun alwaysPrompted(context: Context, packageNames: Collection<String>): Set<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return emptySet()
+        if (AppInstaller.getCurrentInstaller(context) != Installer.SESSION) return emptySet()
+        return packageNames.filterNot { hasSessionReadableTargetSdk(context, it) }.toSet()
     }
 
     /**
