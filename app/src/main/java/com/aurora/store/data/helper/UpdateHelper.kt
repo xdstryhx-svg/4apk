@@ -41,6 +41,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit.HOURS
 import java.util.concurrent.TimeUnit.MINUTES
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
@@ -135,21 +136,23 @@ class UpdateHelper @Inject constructor(
      * Deletes invalid updates from database and starts observing events
      */
     fun init() {
+        // Listen first, so an install finishing while the stale rows are being checked is seen
+        observeUpdates()
         AuroraApp.scope.launch {
             deleteInvalidUpdates()
-        }.invokeOnCompletion {
-            observeUpdates()
         }
     }
 
     private fun observeUpdates() {
-        AuroraApp.events.installerEvent.onEach {
-            when (it) {
-                is InstallerEvent.Installed -> deleteUpdate(it.packageName)
-                is InstallerEvent.Uninstalled -> deleteUpdate(it.packageName)
-                else -> {}
+        AuroraApp.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            AuroraApp.events.installerEvent.collect {
+                when (it) {
+                    is InstallerEvent.Installed -> deleteUpdate(it.packageName)
+                    is InstallerEvent.Uninstalled -> deleteUpdate(it.packageName)
+                    else -> {}
+                }
             }
-        }.launchIn(AuroraApp.scope)
+        }
 
         AuroraApp.events.busEvent.onEach {
             if (it is BusEvent.Blacklisted) deleteUpdate(it.packageName)

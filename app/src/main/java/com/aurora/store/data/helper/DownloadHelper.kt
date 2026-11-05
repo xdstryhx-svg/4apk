@@ -138,14 +138,40 @@ class DownloadHelper @Inject constructor(
      * Removes failed download from the queue and starts observing for newly enqueued apps.
      */
     fun init() {
+        // Listen before anything else: an install that finished while Aurora was not running
+        // starts the app for its result, and the event bus keeps no history for late listeners
+        observeInstalls()
         AuroraApp.scope.launch {
             val downloads = downloadDao.downloads().firstOrNull() ?: emptyList()
             cancelFailedDownloads(downloads)
             finalizeStaleSelfUpdate(downloads)
+            settleFinishedInstalls(downloads)
             recoverStalledInstalls(downloads)
         }.invokeOnCompletion {
             observeDownloads()
-            observeInstalls()
+        }
+    }
+
+    /**
+     * Marks downloads as installed whose exact version is installed already. Their installer
+     * result never reached a running Aurora, so they would otherwise keep waiting for a
+     * confirmation nobody needs to give, and installing them again would download the app
+     * anew once their files are gone.
+     */
+    private suspend fun settleFinishedInstalls(downloads: List<Download>) {
+        downloads.filter {
+            it.packageName != context.packageName &&
+                it.status in setOf(
+                    DownloadStatus.COMPLETED,
+                    DownloadStatus.AWAITING_INSTALL,
+                    DownloadStatus.INSTALLING
+                ) &&
+                PackageUtil.getInstalledVersionCode(context, it.packageName) == it.versionCode
+        }.forEach {
+            Log.i(TAG, "${it.packageName} was installed while Aurora was away")
+            downloadDao.updateStatus(it.packageName, DownloadStatus.INSTALLED)
+            WorkManager.getInstance(context)
+                .cancelAllWorkByTag("$PACKAGE_NAME:${it.packageName}")
         }
     }
 
@@ -195,8 +221,8 @@ class DownloadHelper @Inject constructor(
      *   [DownloadStatus.AWAITING_INSTALL] so the downloaded files can be re-installed without
      *   re-downloading.
      */
-    private fun observeInstalls() {
-        AuroraApp.events.installerEvent.onEach { event ->
+    private fun observeInstalls() = AuroraApp.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        AuroraApp.events.installerEvent.collect { event ->
             when (event) {
                 // A declined install prompt is the user's choice, not a failure to explain
                 is InstallerEvent.Failed -> if (!event.cancelled) {
@@ -208,7 +234,7 @@ class DownloadHelper @Inject constructor(
                 else -> {}
             }
 
-            val existing = getDownload(event.packageName) ?: return@onEach
+            val existing = getDownload(event.packageName) ?: return@collect
             when (event) {
                 is InstallerEvent.Installing -> if (existing.status == DownloadStatus.COMPLETED) {
                     downloadDao.updateStatus(event.packageName, DownloadStatus.INSTALLING)
@@ -236,7 +262,7 @@ class DownloadHelper @Inject constructor(
 
                 else -> {}
             }
-        }.launchIn(AuroraApp.scope)
+        }
     }
 
     private fun observeDownloads() {
