@@ -8,7 +8,6 @@ package com.aurora.store.compose.ui.spoof
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +40,8 @@ import com.aurora.store.compose.navigation.Destination
 import com.aurora.store.compose.ui.spoof.menu.MenuItem
 import com.aurora.store.compose.ui.spoof.menu.SpoofMenu
 import com.aurora.store.compose.ui.spoof.navigation.SpoofPage
+import com.aurora.store.util.CreateDocumentContract
+import com.aurora.store.util.OpenDocumentContract
 import com.aurora.store.viewmodel.spoof.SpoofViewModel
 import kotlinx.coroutines.launch
 
@@ -67,7 +68,7 @@ private fun ScreenContent(
     val snackBarHostState = remember { SnackbarHostState() }
 
     val docImportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
+        contract = OpenDocumentContract(),
         onResult = {
             if (it != null) {
                 onDeviceSpoofImport(it)
@@ -77,7 +78,7 @@ private fun ScreenContent(
         }
     )
     val docExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(Constants.PROPERTIES_EXPORT_MIME_TYPE),
+        contract = CreateDocumentContract(Constants.PROPERTIES_EXPORT_MIME_TYPE),
         onResult = {
             if (it != null) {
                 onDeviceSpoofExport(it)

@@ -610,6 +610,7 @@
     <string name="toast_black_export_failed">Failed to export blacklist!</string>
     <string name="toast_black_import_success">Blacklist imported!</string>
     <string name="toast_black_export_success">Blacklist exported!</string>
+    <string name="toast_saving_to_downloads">Saving to the Download folder</string>
 
     <!-- ExportWorker -->
     <string name="export_app_title">File exporter</string>
