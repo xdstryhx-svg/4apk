@@ -8,6 +8,7 @@ package com.aurora.store.viewmodel.all
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.aurora.extensions.observeAsStateFlow
 import com.aurora.store.AuroraApp
 import com.aurora.store.data.event.InstallerEvent
 import com.aurora.store.data.helper.DownloadHelper
@@ -65,6 +66,14 @@ class UpdatesViewModel @Inject constructor(
     val ignoredUpdates get() = updateHelper.ignoredUpdates
 
     val fetchingUpdates = updateHelper.isCheckingUpdates
+
+    // When the last check for updates finished, 0 before the first one
+    val lastChecked = Preferences.getPrefs(context).observeAsStateFlow(
+        key = PREFERENCE_UPDATES_LAST_CHECKED,
+        scope = viewModelScope,
+        initial = Preferences.getLong(context, PREFERENCE_UPDATES_LAST_CHECKED),
+        valueProvider = { Preferences.getLong(context, PREFERENCE_UPDATES_LAST_CHECKED) }
+    )
 
     val installing = installingPackages(
         events = AuroraApp.events.installerEvent,

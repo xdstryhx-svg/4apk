@@ -621,6 +621,7 @@
     <!-- UpdatesFragment -->
     <string name="check_updates">Check for updates</string>
     <string name="checking_updates">Checking for updates</string>
+    <string name="updates_last_checked">Last checked: %1$s</string>
 
     <!-- ForceRestartDialog -->
     <string name="force_restart_snack">Restart to apply changes?</string>

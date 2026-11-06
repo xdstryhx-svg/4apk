@@ -5,6 +5,7 @@
 
 package com.aurora.store.compose.ui.main
 
+import android.text.format.DateUtils
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
@@ -231,9 +232,29 @@ fun MainScreen(
                 showNavigationIcon = false,
                 actions = {
                     // TV has no pull-to-refresh (see UpdatesScreen), so its Updates tab offers
-                    // the check here, where the D-pad reaches it from the top of the list
+                    // the check here, where the D-pad reaches it from the top of the list. Next
+                    // to it shows when the last check finished: by default, periodic checks wait
+                    // until the device is idle, so the list can be older than the interval.
                     val isUpdatesTab = MainTab.entries[pagerState.currentPage] == MainTab.UPDATES
                     if (LocalUI.current == UI.TV && isUpdatesTab) {
+                        val lastChecked by updatesViewModel.lastChecked
+                            .collectAsStateWithLifecycle()
+                        if (lastChecked > 0) {
+                            Text(
+                                text = stringResource(
+                                    R.string.updates_last_checked,
+                                    DateUtils.getRelativeDateTimeString(
+                                        LocalContext.current,
+                                        lastChecked,
+                                        DateUtils.DAY_IN_MILLIS,
+                                        DateUtils.WEEK_IN_MILLIS,
+                                        0
+                                    )
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         IconButton(onClick = { updatesViewModel.fetchUpdates() }) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_refresh),
