@@ -9,9 +9,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,6 +28,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.Dp
+import com.aurora.extensions.endOfRow
+import com.aurora.extensions.scrollsAsOneRow
 import com.aurora.store.R
 import com.aurora.store.compose.preview.ThemePreviewProvider
 
@@ -33,6 +40,11 @@ import com.aurora.store.compose.preview.ThemePreviewProvider
  * (bodyLarge) typography while keeping every other dimension consistent.
  *
  * Every text slot wraps rather than truncating; nothing here is worth hiding.
+ *
+ * @param trailingIsAction whether [trailing] holds an action of its own (a button) rather than
+ * a status or a control for [onClick]. It then sits next to the clickable area instead of inside
+ * it: a D-pad focus search only looks for targets beyond the focused bounds, so it never reaches
+ * a button inside the focused row. The row looks and responds to touch the same either way.
  */
 @Composable
 fun AuroraListItem(
@@ -47,37 +59,29 @@ fun AuroraListItem(
     enabled: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    trailingIsAction: Boolean = false,
     headlineStyle: TextStyle = MaterialTheme.typography.bodyLarge
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                when {
-                    onLongClick != null -> Modifier.combinedClickable(
-                        enabled = enabled,
-                        onClick = { onClick?.invoke() },
-                        onLongClick = onLongClick
-                    )
+    val clickable = when {
+        onLongClick != null -> Modifier.combinedClickable(
+            enabled = enabled,
+            onClick = { onClick?.invoke() },
+            onLongClick = onLongClick
+        )
 
-                    onClick != null -> Modifier.clickable(enabled = enabled, onClick = onClick)
-                    else -> Modifier
-                }
-            )
-            .then(
-                if (selected) {
-                    Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
-                } else {
-                    Modifier
-                }
-            )
-            .padding(
-                horizontal = dimensionResource(R.dimen.spacing_medium),
-                vertical = verticalPadding
-            ),
-        horizontalArrangement = Arrangement.spacedBy(dimensionResource(R.dimen.spacing_small)),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+        onClick != null -> Modifier.clickable(enabled = enabled, onClick = onClick)
+        else -> Modifier
+    }
+    val background = if (selected) {
+        Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
+    } else {
+        Modifier
+    }
+    val spacingSmall = dimensionResource(R.dimen.spacing_small)
+    val spacingMedium = dimensionResource(R.dimen.spacing_medium)
+
+    @Composable
+    fun RowScope.Content(trailing: (@Composable () -> Unit)?) {
         if (leading != null) leading()
         Column(modifier = Modifier.weight(1f)) {
             Text(text = headline, style = headlineStyle)
@@ -97,6 +101,53 @@ fun AuroraListItem(
             }
         }
         if (trailing != null) trailing()
+    }
+
+    if (trailing != null && trailingIsAction && (onClick != null || onLongClick != null)) {
+        Row(
+            modifier = modifier
+                .scrollsAsOneRow()
+                .fillMaxWidth()
+                .then(background)
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .then(clickable)
+                    .padding(
+                        start = spacingMedium,
+                        end = spacingSmall,
+                        top = verticalPadding,
+                        bottom = verticalPadding
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(spacingSmall),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Content(trailing = null)
+            }
+            Box(
+                modifier = Modifier
+                    .endOfRow()
+                    .padding(end = spacingMedium, top = verticalPadding, bottom = verticalPadding)
+            ) {
+                trailing()
+            }
+        }
+    } else {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .then(clickable)
+                .then(background)
+                .padding(horizontal = spacingMedium, vertical = verticalPadding),
+            horizontalArrangement = Arrangement.spacedBy(spacingSmall),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Content(trailing = trailing)
+        }
     }
 }
 

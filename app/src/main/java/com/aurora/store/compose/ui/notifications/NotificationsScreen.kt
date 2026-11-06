@@ -113,6 +113,7 @@ private fun ScreenContent(
                         supporting = entry.notification.body,
                         tertiary = relativeTime(entry.timestamp),
                         onClick = { onClick(entry) },
+                        trailingIsAction = true,
                         trailing = {
                             TextButton(onClick = { onDismiss(entry) }) {
                                 Text(stringResource(R.string.action_clear))
@@ -152,6 +153,7 @@ private fun PendingInstallItem(
                 inProgress = isInstalling
             )
         },
+        trailingIsAction = true,
         trailing = {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(
