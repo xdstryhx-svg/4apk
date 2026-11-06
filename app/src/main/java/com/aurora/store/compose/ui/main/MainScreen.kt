@@ -230,6 +230,17 @@ fun MainScreen(
                 title = stringResource(MainTab.entries[pagerState.currentPage].labelRes),
                 showNavigationIcon = false,
                 actions = {
+                    // TV has no pull-to-refresh (see UpdatesScreen), so its Updates tab offers
+                    // the check here, where the D-pad reaches it from the top of the list
+                    val isUpdatesTab = MainTab.entries[pagerState.currentPage] == MainTab.UPDATES
+                    if (LocalUI.current == UI.TV && isUpdatesTab) {
+                        IconButton(onClick = { updatesViewModel.fetchUpdates() }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_refresh),
+                                contentDescription = stringResource(R.string.check_updates)
+                            )
+                        }
+                    }
                     IconButton(
                         modifier = Modifier.focusReturnTarget(),
                         onClick = { onNavigateTo(Destination.Notifications) }
