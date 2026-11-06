@@ -91,6 +91,11 @@ fun StreamCarousel(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         state = lazyListState,
+        // The first section title gets the same 12 dp to the bar above it that every other title
+        // has to the apps above it: 4 dp padding of the title plus 8 dp here
+        contentPadding = PaddingValues(
+            top = if (clusters.size > 1) dimensionResource(R.dimen.spacing_small) else 0.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(
             if (clusters.size == 1) 0.dp else dimensionResource(R.dimen.spacing_xsmall)
         )

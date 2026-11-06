@@ -5,6 +5,7 @@
 
 package com.aurora.store.compose.ui.updates
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -17,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -114,8 +116,14 @@ fun UpdatesScreen(
             }
 
             else -> {
+                // Section titles keep 12 dp to the rows around them, like the titles on the home
+                // screen: the rows bring 8 dp padding, the title 4 dp, and an action takes no
+                // height (see SectionHeader). The first title keeps 12 dp to the bar.
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = dimensionResource(R.dimen.spacing_small)
+                    )
                 ) {
                     if (selfEntries.isNotEmpty()) {
                         item(key = "header_self") {

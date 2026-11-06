@@ -8,6 +8,7 @@ package com.aurora.store.compose.composable
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,11 +21,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import androidx.compose.ui.unit.Constraints
 import com.aurora.store.R
 import com.aurora.store.compose.preview.ThemePreviewProvider
 
@@ -70,7 +73,9 @@ fun SectionHeader(
             }
         }
         when {
-            trailing != null -> trailing()
+            // The action takes no height, so a title with one keeps the same 12 dp to the rows
+            // around it as a title without
+            trailing != null -> Box(modifier = Modifier.withoutHeight()) { trailing() }
             onClick != null -> Icon(
                 painter = painterResource(R.drawable.ic_arrow_right),
                 contentDescription = null,
@@ -103,4 +108,15 @@ private fun SectionHeaderWithActionPreview() {
         title = "3 updates available",
         trailing = { TextButton(onClick = {}) { Text("Update all") } }
     )
+}
+
+/**
+ * Takes no height in the layout and stays centred on the title, reaching into the padding of the
+ * rows around it.
+ */
+private fun Modifier.withoutHeight(): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(
+        constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+    )
+    layout(placeable.width, 0) { placeable.place(0, -placeable.height / 2) }
 }
