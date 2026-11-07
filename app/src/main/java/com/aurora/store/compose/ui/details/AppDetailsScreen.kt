@@ -145,6 +145,7 @@ fun AppDetailsScreen(
     val installError by viewModel.installError.collectAsStateWithLifecycle()
     val suggestionsBundle by viewModel.suggestionsBundle.collectAsStateWithLifecycle()
     val canDownload by viewModel.canDownload.collectAsStateWithLifecycle()
+    val canReadReviews by viewModel.canReadReviews.collectAsStateWithLifecycle()
     val testingProgramUpdating by viewModel.testingProgramUpdating.collectAsStateWithLifecycle()
     val testingProgramSubscribed by
         viewModel.testingProgramSubscribed.collectAsStateWithLifecycle()
@@ -204,6 +205,7 @@ fun AppDetailsScreen(
                     isFavorite = favorite,
                     isAnonymous = viewModel.authProvider.isAnonymous,
                     canDownload = canDownload,
+                    canReadReviews = canReadReviews,
                     testingProgramUpdating = testingProgramUpdating,
                     testingProgramSubscribed = testingProgramSubscribed,
                     state = currentState,
@@ -310,6 +312,7 @@ private fun ScreenContentApp(
     isFavorite: Boolean = false,
     isAnonymous: Boolean = true,
     canDownload: Boolean = false,
+    canReadReviews: Boolean = true,
     testingProgramUpdating: Boolean = false,
     testingProgramSubscribed: Boolean? = null,
     state: AppState = AppState.Unavailable,
@@ -741,6 +744,7 @@ private fun ScreenContentApp(
                             rating = app.rating,
                             featuredReviews = featuredReviews,
                             onNavigateToDetailsReview = { showExtraPane(ExtraScreen.Review) }
+                                .takeIf { canReadReviews }
                         )
                     }
 
