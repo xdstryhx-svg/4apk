@@ -585,6 +585,13 @@ private fun ScreenContentApp(
         }
     }
 
+    // A system app without updates is the factory version, which can't be uninstalled. Checked
+    // again on every state, since uninstalling an update leaves exactly that behind.
+    @Composable
+    fun canUninstall(state: AppState): Boolean = remember(app.packageName, state) {
+        PackageUtil.canUninstall(context, app.packageName)
+    }
+
     @Composable
     fun SetupActions() {
         if (isChecking) {
@@ -629,7 +636,8 @@ private fun ScreenContentApp(
                         primaryActionDisplayName = stringResource(R.string.action_update),
                         secondaryActionDisplayName = stringResource(R.string.action_uninstall),
                         onPrimaryAction = ::onUpdateClicked,
-                        onSecondaryAction = onUninstall
+                        onSecondaryAction = onUninstall,
+                        isSecondaryActionEnabled = canUninstall(currentState)
                     )
                 }
 
@@ -642,7 +650,8 @@ private fun ScreenContentApp(
                         secondaryActionDisplayName = stringResource(R.string.action_uninstall),
                         onPrimaryAction = onOpen,
                         onSecondaryAction = onUninstall,
-                        isPrimaryActionEnabled = canOpen
+                        isPrimaryActionEnabled = canOpen,
+                        isSecondaryActionEnabled = canUninstall(currentState)
                     )
                 }
 
