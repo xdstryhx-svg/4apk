@@ -22,8 +22,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -44,6 +46,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -56,14 +59,17 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,6 +89,19 @@ fun LanguagePreferenceScreen(
     val languages by viewModel.languages.collectAsStateWithLifecycle()
     val available by viewModel.available.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
+    val searchState = rememberTextFieldState(query)
+    // With a D-pad, focus passes the search field on the way to the languages, and a keyboard
+    // popping up there would cover half the screen. It opens on a tap or on OK instead.
+    var showKeyboard by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    val clearFocus = remember { FocusRequester() }
+    // The field itself or its clear button, which gets its key events through the field as well
+    var isSearchFocused by remember { mutableStateOf(false) }
+    var isClearFocused by remember { mutableStateOf(false) }
+    val towardsSearch = when (LocalLayoutDirection.current) {
+        LayoutDirection.Ltr -> Key.DirectionLeft
+        LayoutDirection.Rtl -> Key.DirectionRight
+    }
     val primaryChanged by viewModel.primaryChanged.collectAsStateWithLifecycle()
 
     val resources = LocalResources.current
@@ -98,6 +117,10 @@ fun LanguagePreferenceScreen(
     // Back puts a picked up language down instead of leaving. The key event never reaches the
     // row: with predictive back, Android hands Back to the back callbacks before the views.
     BackHandler(enabled = movingKey != null) { movingKey = null }
+
+    LaunchedEffect(searchState) {
+        snapshotFlow { searchState.text.toString() }.collect(viewModel::search)
+    }
 
     LaunchedEffect(primaryChanged) {
         if (!primaryChanged) return@LaunchedEffect
@@ -144,9 +167,32 @@ fun LanguagePreferenceScreen(
                 TextField(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(dimensionResource(R.dimen.spacing_medium)),
-                    value = query,
-                    onValueChange = viewModel::search,
+                        .padding(dimensionResource(R.dimen.spacing_medium))
+                        .onFocusChanged {
+                            isSearchFocused = it.isFocused
+                            if (!it.isFocused) showKeyboard = false
+                        }
+                        // The clear button lies inside the field, where focus search never looks
+                        .focusRequester(searchFocus)
+                        .focusProperties { if (searchState.text.isNotEmpty()) end = clearFocus }
+                        .onPreviewKeyEvent { event ->
+                            // From the clear button back to the text, which would otherwise take
+                            // the key to move its cursor
+                            if (isClearFocused && event.key == towardsSearch) {
+                                if (event.type == KeyEventType.KeyDown) searchFocus.requestFocus()
+                                return@onPreviewKeyEvent true
+                            }
+                            val isOk = event.key == Key.DirectionCenter ||
+                                event.key == Key.Enter ||
+                                event.key == Key.NumPadEnter
+                            if (!isOk || !isSearchFocused || showKeyboard) {
+                                return@onPreviewKeyEvent false
+                            }
+                            // Changed options restart the input session, now with the keyboard
+                            if (event.type == KeyEventType.KeyUp) showKeyboard = true
+                            true
+                        },
+                    state = searchState,
                     placeholder = { Text(stringResource(R.string.language_search_hint)) },
                     leadingIcon = {
                         Icon(
@@ -155,8 +201,17 @@ fun LanguagePreferenceScreen(
                         )
                     },
                     trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.search("") }) {
+                        if (searchState.text.isNotEmpty()) {
+                            IconButton(
+                                modifier = Modifier
+                                    .focusRequester(clearFocus)
+                                    .onFocusChanged { isClearFocused = it.isFocused },
+                                onClick = {
+                                    searchState.clearText()
+                                    // The button disappears with the text
+                                    searchFocus.requestFocus()
+                                }
+                            ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_cancel),
                                     contentDescription = stringResource(R.string.action_clear)
@@ -164,10 +219,13 @@ fun LanguagePreferenceScreen(
                             }
                         }
                     },
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     shape = CircleShape,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Search,
+                        showKeyboardOnFocus = showKeyboard
+                    ),
+                    onKeyboardAction = { focusManager.clearFocus() },
                     colors = TextFieldDefaults.colors(
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent
@@ -300,7 +358,7 @@ fun LanguagePreferenceScreen(
                 ListItem(
                     modifier = Modifier.clickable {
                         viewModel.add(locale)
-                        viewModel.search("")
+                        searchState.clearText()
                         focusManager.clearFocus()
                     },
                     headlineContent = { Text(locale.displayName) },
