@@ -37,6 +37,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -80,6 +81,8 @@ import com.aurora.extensions.scrollsAsOneRow
 import com.aurora.store.R
 import com.aurora.store.compose.composable.SectionHeader
 import com.aurora.store.compose.composable.TopAppBar
+import com.aurora.store.compose.composition.LocalUI
+import com.aurora.store.compose.composition.UI
 import com.aurora.store.compose.navigation.Destination
 import com.aurora.store.viewmodel.preferences.LanguageViewModel
 import java.util.Locale
@@ -137,17 +140,22 @@ fun LanguagePreferenceScreen(
         if (index >= 0) listState.scrollToItem(FIRST_LANGUAGE_ITEM + index)
     }
 
+    fun restart() {
+        viewModel.applyAppLanguage()
+        onNavigateTo(Destination.Splash())
+    }
+
+    // On TV the D-pad can't reach a snackbar below a long list, so the top bar offers the
+    // restart there, a few presses up from the languages, and the snackbar only explains it.
+    val isTv = LocalUI.current == UI.TV
     LaunchedEffect(primaryChanged) {
         if (!primaryChanged) return@LaunchedEffect
         val result = snackBarHostState.showSnackbar(
             message = resources.getString(R.string.force_restart_snack),
-            actionLabel = resources.getString(R.string.action_restart),
+            actionLabel = if (isTv) null else resources.getString(R.string.action_restart),
             duration = SnackbarDuration.Indefinite
         )
-        if (result == SnackbarResult.ActionPerformed) {
-            viewModel.applyAppLanguage()
-            onNavigateTo(Destination.Splash())
-        }
+        if (result == SnackbarResult.ActionPerformed) restart()
     }
 
     fun onDrag(delta: Float) {
@@ -170,7 +178,18 @@ fun LanguagePreferenceScreen(
 
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackBarHostState) },
-        topBar = { TopAppBar(title = stringResource(R.string.title_languages)) }
+        topBar = {
+            TopAppBar(
+                title = stringResource(R.string.title_languages),
+                actions = {
+                    if (isTv && primaryChanged) {
+                        TextButton(onClick = ::restart) {
+                            Text(text = stringResource(R.string.action_restart))
+                        }
+                    }
+                }
+            )
+        }
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier
