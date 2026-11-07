@@ -8,6 +8,7 @@ package com.aurora.store.compose.composable
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +26,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import com.aurora.extensions.endOfRow
 import com.aurora.store.R
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.ThemePreviewProvider
 
 /**
@@ -44,7 +47,13 @@ fun SectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.focusReturnTarget().clickable(onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
             .padding(
                 horizontal = dimensionResource(R.dimen.spacing_medium),
                 vertical = dimensionResource(R.dimen.spacing_xsmall)
@@ -70,7 +79,8 @@ fun SectionHeader(
             }
         }
         when {
-            trailing != null -> trailing()
+            // "Right" on a button here went up to the top bar, see endOfRow
+            trailing != null -> Box(modifier = Modifier.endOfRow()) { trailing() }
             onClick != null -> Icon(
                 painter = painterResource(R.drawable.ic_arrow_right),
                 contentDescription = null,

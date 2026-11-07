@@ -22,7 +22,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -34,6 +33,7 @@ import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import com.aurora.store.R
+import com.aurora.store.compose.composable.ModalSheet
 import com.aurora.store.compose.composable.app.AnimatedAppIcon
 import com.aurora.store.data.room.download.Download
 import com.aurora.store.util.PackageUtil
@@ -54,7 +54,7 @@ fun DownloadActionsSheet(
     val canInstall = download.canInstall(context)
     val canExport = PathUtil.getExportableFiles(context, download).isNotEmpty()
 
-    ModalBottomSheet(
+    ModalSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {

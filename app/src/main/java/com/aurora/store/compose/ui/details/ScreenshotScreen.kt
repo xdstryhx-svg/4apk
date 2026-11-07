@@ -25,6 +25,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.extensions.adaptiveNavigationIcon
 import com.aurora.extensions.isWindowCompact
+import com.aurora.extensions.pagerWithDpad
 import com.aurora.gplayapi.model.Artwork
 import com.aurora.store.R
 import com.aurora.store.compose.composable.TopAppBar
@@ -79,7 +80,8 @@ private fun ScreenContent(
         HorizontalPager(
             modifier = Modifier
                 .padding(paddingValues)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .pagerWithDpad(pagerState),
             state = pagerState,
             key = { screenshots[it].url }
         ) { page ->

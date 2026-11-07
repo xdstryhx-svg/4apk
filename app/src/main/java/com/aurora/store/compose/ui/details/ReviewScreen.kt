@@ -46,6 +46,7 @@ import androidx.paging.compose.itemKey
 import com.aurora.extensions.adaptiveNavigationIcon
 import com.aurora.extensions.emptyPagingItems
 import com.aurora.extensions.isWindowCompact
+import com.aurora.extensions.readableWithDpad
 import com.aurora.gplayapi.model.Review
 import com.aurora.store.R
 import com.aurora.store.compose.composable.ContainedLoadingIndicator
@@ -53,6 +54,10 @@ import com.aurora.store.compose.composable.Placeholder
 import com.aurora.store.compose.composable.ScrollHint
 import com.aurora.store.compose.composable.TopAppBar
 import com.aurora.store.compose.composable.details.ReviewListItem
+import com.aurora.store.compose.navigation.FocusArea
+import com.aurora.store.compose.navigation.FocusRole
+import com.aurora.store.compose.navigation.FocusStartsOnPrimary
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.ReviewPreviewProvider
 import com.aurora.store.compose.preview.ThemePreviewProvider
 import com.aurora.store.viewmodel.details.AppDetailsViewModel
@@ -94,55 +99,63 @@ private fun ScreenContent(
     onFilter: (filter: Review.Filter) -> Unit = {},
     windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfoV2()
 ) {
-    Scaffold(
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = topAppBarTitle,
-                    navigationIcon = windowAdaptiveInfo.adaptiveNavigationIcon
-                )
-                FilterHeader { filter -> onFilter(filter) }
-            }
-        }
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .padding(paddingValues)
-                .fillMaxSize()
-        ) {
-            when (reviews.loadState.refresh) {
-                is LoadState.Loading -> ContainedLoadingIndicator()
-
-                is LoadState.Error -> {
-                    Placeholder(
-                        modifier = Modifier.padding(paddingValues),
-                        painter = painterResource(R.drawable.ic_refresh),
-                        message = stringResource(R.string.error),
-                        actionLabel = stringResource(R.string.action_retry),
-                        onAction = { reviews.retry() }
+    // Opened with the D-pad, the reviews start on the selected filter (see FocusArea)
+    FocusArea(key = "reviews") {
+        FocusStartsOnPrimary()
+        Scaffold(
+            topBar = {
+                Column {
+                    TopAppBar(
+                        title = topAppBarTitle,
+                        navigationIcon = windowAdaptiveInfo.adaptiveNavigationIcon
                     )
+                    FilterHeader { filter -> onFilter(filter) }
                 }
+            }
+        ) { paddingValues ->
+            Column(
+                modifier = Modifier
+                    .padding(paddingValues)
+                    .fillMaxSize()
+            ) {
+                when (reviews.loadState.refresh) {
+                    is LoadState.Loading -> ContainedLoadingIndicator()
 
-                else -> {
-                    val listState = rememberLazyListState()
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            state = listState
-                        ) {
-                            items(
-                                count = reviews.itemCount,
-                                key = reviews.itemKey { it.commentId }
-                            ) { index ->
-                                reviews[index]?.let { review ->
-                                    ReviewListItem(review = review, showReply = true)
+                    is LoadState.Error -> {
+                        Placeholder(
+                            modifier = Modifier.padding(paddingValues),
+                            painter = painterResource(R.drawable.ic_refresh),
+                            message = stringResource(R.string.error),
+                            actionLabel = stringResource(R.string.action_retry),
+                            onAction = { reviews.retry() }
+                        )
+                    }
+
+                    else -> {
+                        val listState = rememberLazyListState()
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                state = listState
+                            ) {
+                                items(
+                                    count = reviews.itemCount,
+                                    key = reviews.itemKey { it.commentId }
+                                ) { index ->
+                                    reviews[index]?.let { review ->
+                                        ReviewListItem(
+                                            modifier = Modifier.readableWithDpad(),
+                                            review = review,
+                                            showReply = true
+                                        )
+                                    }
                                 }
                             }
+                            ScrollHint(
+                                listState = listState,
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
                         }
-                        ScrollHint(
-                            listState = listState,
-                            modifier = Modifier.align(Alignment.BottomCenter)
-                        )
                     }
                 }
             }
@@ -177,6 +190,9 @@ private fun FilterHeader(onClick: (filter: Review.Filter) -> Unit) {
         items(items = filters.keys.toList(), key = { item -> item }) { filter ->
             val selected = activeFilter == filter
             FilterChip(
+                modifier = Modifier.focusReturnTarget(
+                    role = if (selected) FocusRole.Primary else FocusRole.Normal
+                ),
                 onClick = {
                     activeFilter = filter
                     onClick(filter)

@@ -36,6 +36,7 @@ import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.tooling.preview.datasource.LoremIpsum
 import androidx.compose.ui.util.fastForEach
 import com.aurora.extensions.isWindowCompact
+import com.aurora.extensions.pagerWithDpad
 import com.aurora.gplayapi.model.App
 import com.aurora.gplayapi.model.Rating
 import com.aurora.gplayapi.model.Review
@@ -128,6 +129,7 @@ fun RatingAndReviews(
     if (featuredReviews.isNotEmpty()) {
         val pagerState = rememberPagerState { featuredReviews.size }
         HorizontalPager(
+            modifier = Modifier.pagerWithDpad(pagerState),
             state = pagerState,
             contentPadding = PaddingValues(horizontal = dimensionResource(R.dimen.spacing_medium)),
             pageSpacing = dimensionResource(R.dimen.spacing_medium)

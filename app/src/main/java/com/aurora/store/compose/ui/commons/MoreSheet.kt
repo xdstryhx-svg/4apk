@@ -20,7 +20,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -40,7 +39,11 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.aurora.store.R
+import com.aurora.store.compose.composable.ModalSheet
 import com.aurora.store.compose.navigation.Destination
+import com.aurora.store.compose.navigation.FocusArea
+import com.aurora.store.compose.navigation.FocusRole
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.viewmodel.commons.MoreViewModel
 
 private data class MoreItem(
@@ -77,71 +80,82 @@ fun MoreSheet(
         MoreItem(R.string.title_about, R.drawable.ic_menu_about) { onNavigateTo(Destination.About) }
     )
 
-    ModalBottomSheet(
+    ModalSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        AccountHeader(
-            viewModel = viewModel,
-            onNavigateToAccounts = {
-                onNavigateTo(Destination.Accounts)
-                onDismiss()
-            }
-        )
-
-        HorizontalDivider()
-
-        Column(
-            Modifier.padding(
-                horizontal = dimensionResource(R.dimen.spacing_small),
-                vertical = dimensionResource(R.dimen.spacing_small)
-            )
-        ) {
-            mainItems.forEach { item ->
-                NavigationDrawerItem(
-                    icon = {
-                        Icon(
-                            painter = painterResource(item.iconRes),
-                            contentDescription = null
-                        )
-                    },
-                    label = { Text(stringResource(item.titleRes)) },
-                    selected = false,
-                    onClick = {
-                        item.onClick()
+        // With a D-pad, the sheet opens on its first entry, or on the entry a screen was opened
+        // from when it reopens on the way back (see FocusArea)
+        FocusArea(key = "more") {
+            Column {
+                AccountHeader(
+                    viewModel = viewModel,
+                    onNavigateToAccounts = {
+                        onNavigateTo(Destination.Accounts)
                         onDismiss()
                     }
                 )
-            }
-        }
 
-        HorizontalDivider()
+                HorizontalDivider()
 
-        Column(
-            Modifier.padding(
-                horizontal = dimensionResource(R.dimen.spacing_small),
-                vertical = dimensionResource(R.dimen.spacing_small)
-            )
-        ) {
-            extraItems.forEach { item ->
-                NavigationDrawerItem(
-                    icon = {
-                        Icon(
-                            painter = painterResource(item.iconRes),
-                            contentDescription = null
+                Column(
+                    Modifier.padding(
+                        horizontal = dimensionResource(R.dimen.spacing_small),
+                        vertical = dimensionResource(R.dimen.spacing_small)
+                    )
+                ) {
+                    mainItems.forEachIndexed { index, item ->
+                        NavigationDrawerItem(
+                            modifier = Modifier.focusReturnTarget(
+                                key = item.titleRes,
+                                role = if (index == 0) FocusRole.Primary else FocusRole.Normal
+                            ),
+                            icon = {
+                                Icon(
+                                    painter = painterResource(item.iconRes),
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text(stringResource(item.titleRes)) },
+                            selected = false,
+                            onClick = {
+                                item.onClick()
+                                onDismiss()
+                            }
                         )
-                    },
-                    label = { Text(stringResource(item.titleRes)) },
-                    selected = false,
-                    onClick = {
-                        item.onClick()
-                        onDismiss()
                     }
-                )
+                }
+
+                HorizontalDivider()
+
+                Column(
+                    Modifier.padding(
+                        horizontal = dimensionResource(R.dimen.spacing_small),
+                        vertical = dimensionResource(R.dimen.spacing_small)
+                    )
+                ) {
+                    extraItems.forEach { item ->
+                        NavigationDrawerItem(
+                            modifier = Modifier.focusReturnTarget(item.titleRes),
+                            icon = {
+                                Icon(
+                                    painter = painterResource(item.iconRes),
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text(stringResource(item.titleRes)) },
+                            selected = false,
+                            onClick = {
+                                item.onClick()
+                                onDismiss()
+                            }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.navigationBarsPadding())
             }
         }
-
-        Spacer(Modifier.navigationBarsPadding())
     }
 }
 
@@ -192,7 +206,7 @@ private fun AccountHeader(viewModel: MoreViewModel, onNavigateToAccounts: () -> 
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onNavigateToAccounts) {
+        IconButton(modifier = Modifier.focusReturnTarget(), onClick = onNavigateToAccounts) {
             Icon(
                 painter = painterResource(R.drawable.ic_account_manager),
                 contentDescription = stringResource(R.string.manage_account)

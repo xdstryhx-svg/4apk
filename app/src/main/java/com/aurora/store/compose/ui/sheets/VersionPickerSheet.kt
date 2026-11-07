@@ -24,9 +24,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +37,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aurora.store.R
+import com.aurora.store.compose.composable.ModalSheet
+import com.aurora.store.compose.navigation.FocusArea
+import com.aurora.store.compose.navigation.FocusRole
+import com.aurora.store.compose.navigation.FocusStartsOnPrimary
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.data.model.VersionEntry
 import com.aurora.store.data.model.formatExodusDate
 
@@ -53,64 +58,82 @@ fun VersionPickerSheet(
     onSelect: (VersionEntry) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = stringResource(R.string.manual_download_select_version),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(
-                    horizontal = dimensionResource(R.dimen.spacing_medium),
-                    vertical = dimensionResource(R.dimen.spacing_xsmall)
-                )
-            )
-
-            Spacer(Modifier.height(dimensionResource(R.dimen.spacing_xsmall)))
-
-            AvailabilityWarning(
-                modifier = Modifier.padding(
-                    horizontal = dimensionResource(R.dimen.spacing_small)
-                )
-            )
-
-            Spacer(Modifier.height(dimensionResource(R.dimen.spacing_xsmall)))
-
-            when {
-                loading -> Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(dimensionResource(R.dimen.spacing_large)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    ContainedLoadingIndicator()
-                }
-
-                versions.isEmpty() -> Text(
-                    text = stringResource(R.string.manual_download_no_versions),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    // Fully open, like the app's other sheets: the list only shows once the versions have
+    // loaded, and a sheet that grew past half the screen meanwhile took a first Back to fold
+    // to half its height before a second one closed it
+    ModalSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        // With a D-pad, the sheet starts on the newest version, also once the versions have
+        // loaded (see FocusArea)
+        FocusArea(key = "versions") {
+            FocusStartsOnPrimary()
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.manual_download_select_version),
+                    style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(
                         horizontal = dimensionResource(R.dimen.spacing_medium),
-                        vertical = dimensionResource(R.dimen.spacing_medium)
+                        vertical = dimensionResource(R.dimen.spacing_xsmall)
                     )
                 )
 
-                else -> LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 480.dp)
-                        .padding(horizontal = dimensionResource(R.dimen.spacing_small))
-                        .clip(RoundedCornerShape(dimensionResource(R.dimen.radius_medium)))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                ) {
-                    // Positional keys: Exodus can hold more than one report per version code
-                    itemsIndexed(items = versions) { index, entry ->
-                        if (index > 0) HorizontalDivider()
-                        VersionRow(entry = entry, onClick = { onSelect(entry) })
+                Spacer(Modifier.height(dimensionResource(R.dimen.spacing_xsmall)))
+
+                AvailabilityWarning(
+                    modifier = Modifier.padding(
+                        horizontal = dimensionResource(R.dimen.spacing_small)
+                    )
+                )
+
+                Spacer(Modifier.height(dimensionResource(R.dimen.spacing_xsmall)))
+
+                when {
+                    loading -> Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(dimensionResource(R.dimen.spacing_large)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ContainedLoadingIndicator()
+                    }
+
+                    versions.isEmpty() -> Text(
+                        text = stringResource(R.string.manual_download_no_versions),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(
+                            horizontal = dimensionResource(R.dimen.spacing_medium),
+                            vertical = dimensionResource(R.dimen.spacing_medium)
+                        )
+                    )
+
+                    else -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 480.dp)
+                            .padding(horizontal = dimensionResource(R.dimen.spacing_small))
+                            .clip(RoundedCornerShape(dimensionResource(R.dimen.radius_medium)))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    ) {
+                        // Positional keys: Exodus can hold more than one report per version code
+                        itemsIndexed(items = versions) { index, entry ->
+                            if (index > 0) HorizontalDivider()
+                            VersionRow(
+                                modifier = Modifier.focusReturnTarget(
+                                    key = index,
+                                    role = if (index == 0) FocusRole.Primary else FocusRole.Normal
+                                ),
+                                entry = entry,
+                                onClick = { onSelect(entry) }
+                            )
+                        }
                     }
                 }
-            }
 
-            Spacer(Modifier.navigationBarsPadding())
+                Spacer(Modifier.navigationBarsPadding())
+            }
         }
     }
 }
@@ -142,7 +165,7 @@ private fun AvailabilityWarning(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun VersionRow(entry: VersionEntry, onClick: () -> Unit) {
+private fun VersionRow(entry: VersionEntry, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val title = if (entry.version.isBlank()) {
         entry.versionCode.toString()
     } else {
@@ -150,7 +173,7 @@ private fun VersionRow(entry: VersionEntry, onClick: () -> Unit) {
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(

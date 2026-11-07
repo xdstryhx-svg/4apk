@@ -5,6 +5,7 @@
 
 package com.aurora.store.compose.composable.app
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,8 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,7 +27,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import com.aurora.extensions.disabledLook
+import com.aurora.extensions.endOfRow
+import com.aurora.extensions.lookingDisabled
+import com.aurora.extensions.scrollsAsOneRow
 import com.aurora.store.R
+import com.aurora.store.compose.composable.ActionLabel
+import com.aurora.store.compose.navigation.FocusRole
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.ThemePreviewProvider
 import com.aurora.store.data.model.DownloadStatus
 import com.aurora.store.data.room.download.Download
@@ -45,8 +53,10 @@ fun AppUpdateItem(
     onUpdate: () -> Unit = {},
     onCancel: () -> Unit = {},
     onInstall: () -> Unit = {},
-    onUnignore: (() -> Unit)? = null
+    onUnignore: (() -> Unit)? = null,
+    isFirstRow: Boolean = false
 ) {
+    val hasAction = unavailableReason == null || onUnignore != null
     // Only the INSTALLING status shows as "Installing"; a downloaded-but-not-installed
     // (COMPLETED) app falls back to the "Update" action. isChecking is the pre-download
     // tracker check, shown with the same indeterminate progress + Cancel as an active download.
@@ -68,12 +78,19 @@ fun AppUpdateItem(
     // D-pad focus search only looks for targets beyond the focused bounds, so a button nested
     // inside a clickable row can never be reached with "right" on TVs or keyboards.
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .scrollsAsOneRow()
+            .fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
+                .focusReturnTarget(
+                    group = ROW,
+                    // A row without an action, see below, is where its list starts
+                    role = if (isFirstRow && !hasAction) FocusRole.Primary else FocusRole.Normal
+                )
                 .clickable(onClick = onClick)
                 .padding(
                     start = dimensionResource(R.dimen.spacing_medium),
@@ -146,50 +163,58 @@ fun AppUpdateItem(
             }
         }
         // An update Play does not deliver to this device has no action
-        if (unavailableReason != null && onUnignore == null) {
+        if (!hasAction) {
             Spacer(Modifier.width(dimensionResource(R.dimen.spacing_medium)))
             return@Row
         }
-        when {
-            onUnignore != null -> {
-                OutlinedButton(onClick = onUnignore) {
-                    Text(stringResource(R.string.action_unignore))
+        // One button for every state, with the label of the current one: a focused button
+        // swapped for another, e.g. "Update" for "Cancel" once pressed, lost D-pad focus to the
+        // first element on screen, the search of the navigation rail
+        val action = when {
+            onUnignore != null -> RowAction(R.string.action_unignore, onUnignore, isOutlined = true)
+            installing -> RowAction(R.string.action_installing, null, isOutlined = true)
+            inProgress -> RowAction(R.string.action_cancel, onCancel, isOutlined = true)
+            awaitingInstall -> RowAction(R.string.action_install, onInstall)
+            failed -> RowAction(R.string.action_retry, onUpdate)
+            else -> RowAction(R.string.action_update, onUpdate)
+        }
+        val isEnabled = action.onClick != null
+        val colors = if (action.isOutlined) {
+            ButtonDefaults.outlinedButtonColors()
+        } else {
+            ButtonDefaults.buttonColors()
+        }
+        Box(modifier = Modifier.endOfRow()) {
+            Button(
+                // The update list starts on the button of its first row. Once a row is gone, e.g.
+                // after its update, focus moves on to the button of the row that takes its place.
+                modifier = Modifier
+                    .focusReturnTarget(
+                        key = ACTION,
+                        role = if (isFirstRow) FocusRole.Primary else FocusRole.Normal,
+                        group = ACTION
+                    )
+                    .disabledLook(isEnabled),
+                onClick = { action.onClick?.invoke() },
+                colors = colors.lookingDisabled(!isEnabled),
+                border = if (action.isOutlined) {
+                    ButtonDefaults.outlinedButtonBorder(isEnabled)
+                } else {
+                    null
                 }
-            }
-
-            installing -> {
-                OutlinedButton(onClick = {}, enabled = false) {
-                    Text(stringResource(R.string.action_installing))
-                }
-            }
-
-            inProgress -> {
-                OutlinedButton(onClick = onCancel) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-
-            awaitingInstall -> {
-                Button(onClick = onInstall) {
-                    Text(stringResource(R.string.action_install))
-                }
-            }
-
-            failed -> {
-                Button(onClick = onUpdate) {
-                    Text(stringResource(R.string.action_retry))
-                }
-            }
-
-            else -> {
-                Button(onClick = onUpdate) {
-                    Text(stringResource(R.string.action_update))
-                }
+            ) {
+                ActionLabel(stringResource(action.label))
             }
         }
         Spacer(Modifier.width(dimensionResource(R.dimen.spacing_medium)))
     }
 }
+
+private class RowAction(
+    @StringRes val label: Int,
+    val onClick: (() -> Unit)?,
+    val isOutlined: Boolean = false
+)
 
 /** What the row of an update names of the version it offers or downloads, see [rowVersion] */
 internal data class RowVersion(val name: String, val size: Long?)
@@ -213,6 +238,9 @@ internal fun rowVersion(update: Update, download: Download?): RowVersion {
         download.sharedLibs.sumOf { lib -> lib.fileList.sumOf { it.size } }
     return RowVersion(download.versionCode.toString(), size.takeIf { it > 0 })
 }
+
+private const val ACTION = "action"
+private const val ROW = "row"
 
 @PreviewWrapper(ThemePreviewProvider::class)
 @Preview(showBackground = true)

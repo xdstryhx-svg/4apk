@@ -46,6 +46,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.aurora.store.R
 import com.aurora.store.compose.composable.TopAppBar
 import com.aurora.store.compose.navigation.Destination
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.ThemePreviewProvider
 import com.aurora.store.compose.ui.commons.ForceRestartDialog
 import com.aurora.store.util.CommonUtil
@@ -163,7 +164,9 @@ private fun ScreenContent(
         ) {
             item {
                 ListItem(
-                    modifier = Modifier.clickable { onNavigateTo(Destination.Dispenser) },
+                    modifier = Modifier
+                        .focusReturnTarget()
+                        .clickable { onNavigateTo(Destination.Dispenser) },
                     headlineContent = { Text(stringResource(R.string.pref_dispenser_title)) },
                     supportingContent = { Text(stringResource(R.string.pref_dispenser_summary)) }
                 )

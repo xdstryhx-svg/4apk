@@ -228,7 +228,8 @@ fun NavDisplay(startDestination: NavKey) {
         backStack = backstack,
         entryDecorators = listOf(
             rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator()
+            rememberViewModelStoreNavEntryDecorator(),
+            rememberFocusReturnNavEntryDecorator()
         ),
         transitionSpec = {
             (slideInHorizontally(navSlideSpec) { it } + fadeIn(navFadeSpec)) togetherWith

@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
@@ -120,5 +121,21 @@ class AppUpdateItemTest : IsolatedTest() {
             .performClick()
 
         assertThat(installed).isTrue()
+    }
+
+    @Test
+    fun testDpadRightReachesTheInstallingButton() {
+        // Disabled while installing, but still a D-pad target that does nothing
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val download = Download.fromUpdate(update).copy(status = DownloadStatus.INSTALLING)
+        setContent { AppUpdateItem(update = update, download = download) }
+
+        composeTestRule.onNode(hasText(update.displayName) and hasClickAction())
+            .requestFocus()
+        composeTestRule.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+
+        composeTestRule.onNodeWithText(context.getString(R.string.action_installing))
+            .assertIsFocused()
+            .assertIsNotEnabled()
     }
 }

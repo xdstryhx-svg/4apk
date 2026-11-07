@@ -27,6 +27,7 @@ import com.aurora.gplayapi.model.Category
 import com.aurora.gplayapi.model.TopChart
 import com.aurora.store.R
 import com.aurora.store.compose.composable.SectionHeader
+import com.aurora.store.compose.navigation.focusReturnTarget
 
 @Composable
 fun PlayListing(
@@ -109,6 +110,7 @@ private fun ListingChip(
     onClick: (() -> Unit)?
 ) {
     AssistChip(
+        modifier = Modifier.focusReturnTarget(label),
         onClick = { onClick?.invoke() },
         enabled = true,
         label = { Text(text = label, style = MaterialTheme.typography.bodySmall) },

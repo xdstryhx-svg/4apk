@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.Dp
 import com.aurora.extensions.endOfRow
 import com.aurora.extensions.scrollsAsOneRow
 import com.aurora.store.R
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.ThemePreviewProvider
 
 /**
@@ -63,13 +64,14 @@ fun AuroraListItem(
     headlineStyle: TextStyle = MaterialTheme.typography.bodyLarge
 ) {
     val clickable = when {
-        onLongClick != null -> Modifier.combinedClickable(
+        onLongClick != null -> Modifier.focusReturnTarget().combinedClickable(
             enabled = enabled,
             onClick = { onClick?.invoke() },
             onLongClick = onLongClick
         )
 
-        onClick != null -> Modifier.clickable(enabled = enabled, onClick = onClick)
+        onClick != null -> Modifier.focusReturnTarget()
+            .clickable(enabled = enabled, onClick = onClick)
         else -> Modifier
     }
     val background = if (selected) {

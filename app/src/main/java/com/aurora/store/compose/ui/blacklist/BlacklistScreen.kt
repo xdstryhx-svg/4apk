@@ -29,7 +29,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SearchBarDefaults
-import androidx.compose.material3.SearchBarValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSearchBarState
@@ -43,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.dimensionResource
@@ -61,6 +59,10 @@ import com.aurora.store.compose.composable.BlackListItem
 import com.aurora.store.compose.composable.ContainedLoadingIndicator
 import com.aurora.store.compose.composable.ScrollHint
 import com.aurora.store.compose.composable.TextDividerComposable
+import com.aurora.store.compose.composable.rememberSearchFieldIcons
+import com.aurora.store.compose.composable.searchFieldFocus
+import com.aurora.store.compose.composable.trailingSearchIcon
+import com.aurora.store.compose.navigation.screenBackButton
 import com.aurora.store.compose.preview.ThemePreviewProvider
 import com.aurora.store.compose.ui.blacklist.menu.BlacklistMenu
 import com.aurora.store.compose.ui.blacklist.menu.MenuItem
@@ -182,15 +184,10 @@ private fun ScreenContent(
 
     @Composable
     fun SearchBar() {
+        val icons = rememberSearchFieldIcons()
         val inputField = @Composable {
             SearchBarDefaults.InputField(
-                // Only allow focus while expanded. Otherwise the collapsed field
-                // grabs focus whenever it is restored (returning from details,
-                // dismissing the search on Android 8, ...) and the search bar
-                // reopens on its own. Tapping still expands via click detection.
-                modifier = Modifier.focusProperties {
-                    canFocus = searchBarState.targetValue == SearchBarValue.Expanded
-                },
+                modifier = Modifier.searchFieldFocus(searchBarState, icons, textFieldState),
                 searchBarState = searchBarState,
                 textFieldState = textFieldState,
                 onSearch = { query -> onRequestSearch(query) },
@@ -209,7 +206,14 @@ private fun ScreenContent(
                 },
                 trailingIcon = {
                     if (textFieldState.text.isNotBlank()) {
-                        IconButton(onClick = { textFieldState.clearText() }) {
+                        IconButton(
+                            modifier = Modifier.trailingSearchIcon(icons),
+                            onClick = {
+                                textFieldState.clearText()
+                                // The button disappears with the text
+                                icons.focusField()
+                            }
+                        ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_cancel),
                                 contentDescription = stringResource(R.string.action_clear)
@@ -224,7 +228,10 @@ private fun ScreenContent(
             state = searchBarState,
             inputField = inputField,
             navigationIcon = {
-                IconButton(onClick = { activity?.onBackPressedDispatcher?.onBackPressed() }) {
+                IconButton(
+                    modifier = Modifier.screenBackButton(),
+                    onClick = { activity?.onBackPressedDispatcher?.onBackPressed() }
+                ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_arrow_back),
                         contentDescription = stringResource(R.string.action_back)

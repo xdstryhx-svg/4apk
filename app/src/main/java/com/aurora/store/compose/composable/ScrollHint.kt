@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment.Companion.Center
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntOffset
@@ -104,6 +105,9 @@ fun ScrollHint(
                         IntOffset(0, offsetY.roundToInt())
                     }
                     .alpha(0.7f)
+                    // Only a hint for touch: with a D-pad, moving down scrolls the list, and
+                    // focus landing on this small arrow, e.g. from a search field, is lost
+                    .focusProperties { canFocus = false }
                     .clickable {
                         coroutineScope.launch {
                             listState.animateScrollBy(onClickScrollOffset)

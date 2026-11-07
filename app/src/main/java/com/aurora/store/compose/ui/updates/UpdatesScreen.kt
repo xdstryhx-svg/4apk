@@ -28,6 +28,8 @@ import com.aurora.store.compose.composable.Placeholder
 import com.aurora.store.compose.composable.SectionHeader
 import com.aurora.store.compose.composable.ShimmerUpdateItem
 import com.aurora.store.compose.composable.app.AppUpdateItem
+import com.aurora.store.compose.composition.LocalUI
+import com.aurora.store.compose.composition.UI
 import com.aurora.store.compose.navigation.Destination
 import com.aurora.store.data.model.DownloadStatus
 import com.aurora.store.data.room.download.Download
@@ -97,6 +99,14 @@ fun UpdatesScreen(
         groupedUpdates
 
     val mainAnyActive = mainEntries.any { it.value.isActive() }
+    // Focus starts on the first row of the list, whichever section it is in
+    val firstRowKey = sequenceOf(
+        selfEntries,
+        awaitingEntries,
+        mainEntries,
+        approvalEntries,
+        incompatibleEntries
+    ).flatten().firstOrNull()?.let { updateKey(it.key) }
 
     // Rows added above the first visible one don't move a lazy list, so updates that just started
     // waiting for confirmation would stay hidden above a list that looks scrolled to the top.
@@ -113,7 +123,10 @@ fun UpdatesScreen(
     PullToRefreshBox(
         modifier = Modifier.fillMaxSize(),
         isRefreshing = fetchingUpdates,
-        onRefresh = { viewModel.fetchUpdates() }
+        onRefresh = { viewModel.fetchUpdates() },
+        // TV has no touch to pull with, but scrolling a focused item into view at the top of
+        // the list reaches this box as user scrolling and would draw a half-pulled indicator
+        enabled = LocalUI.current != UI.TV
     ) {
         when {
             updateMap == null -> {
@@ -141,6 +154,9 @@ fun UpdatesScreen(
 
             else -> {
                 LazyColumn(
+                    // No focusRestorer: it sent focus coming down from the top bar back to the
+                    // row it had left, past the "Update all" of the section in between. The way
+                    // back from app details is FocusReturn's.
                     modifier = Modifier.fillMaxSize(),
                     state = listState
                 ) {
@@ -153,7 +169,7 @@ fun UpdatesScreen(
                         }
                         items(
                             items = selfEntries,
-                            key = { "self-${it.key.packageName}" }
+                            key = { updateKey(it.key) }
                         ) { (update, download) ->
                             AppUpdateItem(
                                 update = update,
@@ -165,7 +181,8 @@ fun UpdatesScreen(
                                 onClick = {},
                                 onUpdate = { onRequestUpdate(update) },
                                 onCancel = { onCancelUpdate(update.packageName) },
-                                onInstall = { viewModel.installPending(update.packageName) }
+                                onInstall = { viewModel.installPending(update.packageName) },
+                                isFirstRow = updateKey(update) == firstRowKey
                             )
                         }
                     }
@@ -192,13 +209,13 @@ fun UpdatesScreen(
                         }
                         updateItems(
                             entries = awaitingEntries,
-                            keyPrefix = "awaiting",
                             failures = failures,
                             onNavigateTo = onNavigateTo,
                             onRequestUpdate = onRequestUpdate,
                             onCancelUpdate = onCancelUpdate,
                             onInstallPending = viewModel::installPending,
-                            checkingPackages = checkingPackages
+                            checkingPackages = checkingPackages,
+                            firstRowKey = firstRowKey
                         )
                     }
 
@@ -235,13 +252,13 @@ fun UpdatesScreen(
                         }
                         updateItems(
                             entries = mainEntries,
-                            keyPrefix = "main",
                             failures = failures,
                             onNavigateTo = onNavigateTo,
                             onRequestUpdate = onRequestUpdate,
                             onCancelUpdate = onCancelUpdate,
                             onInstallPending = viewModel::installPending,
-                            checkingPackages = checkingPackages
+                            checkingPackages = checkingPackages,
+                            firstRowKey = firstRowKey
                         )
                     }
 
@@ -274,13 +291,13 @@ fun UpdatesScreen(
                         }
                         updateItems(
                             entries = approvalEntries,
-                            keyPrefix = "approval",
                             failures = failures,
                             onNavigateTo = onNavigateTo,
                             onRequestUpdate = onRequestUpdate,
                             onCancelUpdate = onCancelUpdate,
                             onInstallPending = viewModel::installPending,
-                            checkingPackages = checkingPackages
+                            checkingPackages = checkingPackages,
+                            firstRowKey = firstRowKey
                         )
                     }
 
@@ -302,13 +319,13 @@ fun UpdatesScreen(
                         }
                         updateItems(
                             entries = incompatibleEntries,
-                            keyPrefix = "incompatible",
                             failures = failures,
                             onNavigateTo = onNavigateTo,
                             onRequestUpdate = onRequestUpdate,
                             onCancelUpdate = onCancelUpdate,
                             onInstallPending = viewModel::installPending,
-                            checkingPackages = checkingPackages
+                            checkingPackages = checkingPackages,
+                            firstRowKey = firstRowKey
                         )
                     }
 
@@ -336,6 +353,14 @@ fun UpdatesScreen(
     }
 }
 
+/**
+ * The same key in every section: an update moving to another one, e.g. to the pending ones once
+ * downloaded, stays the same row and keeps D-pad focus. With a key per section the row was
+ * recreated, and focus fell to the first element on screen, the search of the navigation rail.
+ * An update shows in one section only.
+ */
+private fun updateKey(update: Update): String = "update-${update.packageName}"
+
 private fun Download?.isActive(): Boolean {
     if (this == null) return false
     if (isAwaitingInstall) return false
@@ -344,17 +369,17 @@ private fun Download?.isActive(): Boolean {
 
 private fun LazyListScope.updateItems(
     entries: List<Map.Entry<Update, Download?>>,
-    keyPrefix: String,
     failures: Map<String, String>,
     onNavigateTo: (Destination) -> Unit,
     onRequestUpdate: (Update) -> Unit,
     onCancelUpdate: (String) -> Unit,
     onInstallPending: (String) -> Unit,
-    checkingPackages: Set<String>
+    checkingPackages: Set<String>,
+    firstRowKey: String?
 ) {
     items(
         items = entries,
-        key = { "$keyPrefix-${it.key.packageName}" }
+        key = { updateKey(it.key) }
     ) { (update, download) ->
         AppUpdateItem(
             update = update,
@@ -367,7 +392,8 @@ private fun LazyListScope.updateItems(
             },
             onUpdate = { onRequestUpdate(update) },
             onCancel = { onCancelUpdate(update.packageName) },
-            onInstall = { onInstallPending(update.packageName) }
+            onInstall = { onInstallPending(update.packageName) },
+            isFirstRow = updateKey(update) == firstRowKey
         )
     }
 }

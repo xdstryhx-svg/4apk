@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.extensions.adaptiveNavigationIcon
 import com.aurora.extensions.copyToClipBoard
 import com.aurora.extensions.isWindowCompact
+import com.aurora.extensions.readableWithDpad
 import com.aurora.extensions.toast
 import com.aurora.gplayapi.model.App
 import com.aurora.gplayapi.model.AppFile
@@ -116,9 +117,9 @@ private fun ScreenContent(
 
                 item {
                     Text(
-                        modifier = Modifier.padding(
-                            horizontal = dimensionResource(R.dimen.spacing_medium)
-                        ),
+                        modifier = Modifier
+                            .readableWithDpad()
+                            .padding(horizontal = dimensionResource(R.dimen.spacing_medium)),
                         text = AnnotatedString.fromHtml(
                             htmlString = app.description
                         ),
@@ -161,6 +162,7 @@ private fun AppDependencies(dependencies: List<App>, onNavigateTo: (Destination)
     SectionHeader(title = stringResource(R.string.details_dependencies))
     if (dependencies.isEmpty()) {
         Info(
+            modifier = Modifier.readableWithDpad(),
             title = AnnotatedString(text = stringResource(R.string.details_no_dependencies))
         )
     } else {
@@ -181,6 +183,7 @@ private fun AppFiles(files: List<AppFile>) {
     SectionHeader(title = stringResource(R.string.details_more_files))
     files.forEach { file ->
         Info(
+            modifier = Modifier.readableWithDpad(),
             title = AnnotatedString(text = file.name),
             description = AnnotatedString(
                 text = Formatter.formatShortFileSize(context, file.size)
@@ -200,6 +203,7 @@ private fun decodeBase64UrlToHex(base64Url: String) =
 private fun AppInfoMore(app: App) {
     SectionHeader(title = stringResource(R.string.details_more_info))
     Info(
+        modifier = Modifier.readableWithDpad(),
         title = AnnotatedString(
             text = stringResource(R.string.details_more_package_name)
         ),
@@ -207,6 +211,7 @@ private fun AppInfoMore(app: App) {
     )
 
     Info(
+        modifier = Modifier.readableWithDpad(),
         title = AnnotatedString(
             text = stringResource(R.string.details_more_target_api)
         ),
@@ -214,6 +219,7 @@ private fun AppInfoMore(app: App) {
     )
 
     Info(
+        modifier = Modifier.readableWithDpad(),
         title = AnnotatedString(
             text = stringResource(R.string.details_more_content_rating)
         ),
@@ -243,6 +249,7 @@ private fun AppInfoMore(app: App) {
 
     app.appInfo.appInfoMap.forEach { (title, subtitle) ->
         Info(
+            modifier = Modifier.readableWithDpad(),
             title = AnnotatedString(
                 text = title.replace("_", " ")
                     .lowercase(LocalLocale.current.platformLocale)

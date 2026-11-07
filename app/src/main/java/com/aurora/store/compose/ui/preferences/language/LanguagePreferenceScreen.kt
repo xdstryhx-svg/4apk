@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -54,6 +55,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -63,6 +65,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.dimensionResource
@@ -102,6 +105,12 @@ fun LanguagePreferenceScreen(
         LayoutDirection.Ltr -> Key.DirectionLeft
         LayoutDirection.Rtl -> Key.DirectionRight
     }
+    val inputModeManager = LocalInputModeManager.current
+    // A language added with the D-pad or a keyboard, which takes focus once it shows
+    var focusAfterAdd by remember { mutableStateOf<String?>(null) }
+    // The language that takes the place of one removed with the D-pad or a keyboard, whose
+    // remove button then takes focus, rather than focus jumping back to the top
+    var focusAfterRemove by remember { mutableStateOf<String?>(null) }
     val primaryChanged by viewModel.primaryChanged.collectAsStateWithLifecycle()
 
     val resources = LocalResources.current
@@ -120,6 +129,12 @@ fun LanguagePreferenceScreen(
 
     LaunchedEffect(searchState) {
         snapshotFlow { searchState.text.toString() }.collect(viewModel::search)
+    }
+
+    // Lazy lists only compose what they show, so scroll to the added language first
+    LaunchedEffect(languages) {
+        val index = languages.indexOfFirst { keyOf(it) == focusAfterAdd }
+        if (index >= 0) listState.scrollToItem(FIRST_LANGUAGE_ITEM + index)
     }
 
     LaunchedEffect(primaryChanged) {
@@ -248,6 +263,20 @@ fun LanguagePreferenceScreen(
                     val bringIntoView = remember { BringIntoViewRequester() }
                     val interactionSource = remember { MutableInteractionSource() }
                     LaunchedEffect(index, isMoving) { if (isMoving) bringIntoView.bringIntoView() }
+                    LaunchedEffect(Unit) {
+                        if (focusAfterAdd != key) return@LaunchedEffect
+                        focusAfterAdd = null
+                        withFrameNanos { }
+                        rowFocus.requestFocus()
+                    }
+                    LaunchedEffect(languages.size) {
+                        if (focusAfterRemove != key) return@LaunchedEffect
+                        focusAfterRemove = null
+                        withFrameNanos { }
+                        // The last language left can't be removed and has no button
+                        val target = if (languages.size > 1) removeFocus else rowFocus
+                        target.requestFocus()
+                    }
                     ListItem(
                         modifier = Modifier
                             // Moving to the remove button kept the list from scrolling a bit
@@ -324,7 +353,14 @@ fun LanguagePreferenceScreen(
                                     modifier = Modifier
                                         .focusRequester(removeFocus)
                                         .focusProperties { start = rowFocus },
-                                    onClick = { viewModel.remove(locale) }
+                                    onClick = {
+                                        if (inputModeManager.inputMode == InputMode.Keyboard) {
+                                            val next = languages.getOrNull(index + 1)
+                                                ?: languages.getOrNull(index - 1)
+                                            focusAfterRemove = next?.let(::keyOf)
+                                        }
+                                        viewModel.remove(locale)
+                                    }
                                 ) {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_cancel),
@@ -359,7 +395,12 @@ fun LanguagePreferenceScreen(
                     modifier = Modifier.clickable {
                         viewModel.add(locale)
                         searchState.clearText()
-                        focusManager.clearFocus()
+                        // With the D-pad, focus follows the language, to move it right away
+                        if (inputModeManager.inputMode == InputMode.Touch) {
+                            focusManager.clearFocus()
+                        } else {
+                            focusAfterAdd = keyOf(locale)
+                        }
                     },
                     headlineContent = { Text(locale.displayName) },
                     supportingContent = {
@@ -373,6 +414,9 @@ fun LanguagePreferenceScreen(
 }
 
 private const val KEY_PREFIX = "language-"
+
+// The search field and the header come before the languages
+private const val FIRST_LANGUAGE_ITEM = 2
 
 private enum class MoveKey { TOGGLE, DROP, UP, DOWN }
 

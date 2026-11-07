@@ -30,6 +30,7 @@ import com.aurora.gplayapi.model.App
 import com.aurora.store.R
 import com.aurora.store.compose.composable.VersionChangeText
 import com.aurora.store.compose.composable.app.AnimatedAppIcon
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.AppPreviewProvider
 import com.aurora.store.compose.preview.ThemePreviewProvider
 import com.aurora.store.data.model.AppState
@@ -74,6 +75,7 @@ fun Details(
             )
             Text(
                 modifier = Modifier
+                    .focusReturnTarget()
                     .clickable(onClick = { onNavigateToDetailsDevProfile(app.developerName) }),
                 text = app.developerName,
                 style = MaterialTheme.typography.bodyMedium,
