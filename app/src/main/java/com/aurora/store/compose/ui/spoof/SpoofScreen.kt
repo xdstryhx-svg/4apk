@@ -23,9 +23,13 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +41,8 @@ import com.aurora.Constants
 import com.aurora.extensions.toast
 import com.aurora.store.R
 import com.aurora.store.compose.composable.TopAppBar
+import com.aurora.store.compose.composition.LocalUI
+import com.aurora.store.compose.composition.UI
 import com.aurora.store.compose.navigation.Destination
 import com.aurora.store.compose.ui.spoof.menu.MenuItem
 import com.aurora.store.compose.ui.spoof.menu.SpoofMenu
@@ -65,6 +71,10 @@ private fun ScreenContent(
     val pagerState = rememberPagerState { pages.size }
     val coroutineScope = rememberCoroutineScope()
     val snackBarHostState = remember { SnackbarHostState() }
+    // On TV the D-pad can't reach a snackbar below the long list of devices, so the top bar
+    // offers the restart there and the snackbar only explains it
+    val isTv = LocalUI.current == UI.TV
+    var needsRestart by remember { mutableStateOf(false) }
 
     val docImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -88,10 +98,11 @@ private fun ScreenContent(
     )
 
     fun onRequestNavigateToSplash() {
+        needsRestart = true
         coroutineScope.launch {
             val result = snackBarHostState.showSnackbar(
                 message = resources.getString(R.string.force_restart_snack),
-                actionLabel = resources.getString(R.string.action_restart),
+                actionLabel = if (isTv) null else resources.getString(R.string.action_restart),
                 duration = SnackbarDuration.Indefinite
             )
             when (result) {
@@ -126,7 +137,14 @@ private fun ScreenContent(
         topBar = {
             TopAppBar(
                 title = stringResource(R.string.title_spoof_manager),
-                actions = { SetupMenu() }
+                actions = {
+                    if (isTv && needsRestart) {
+                        TextButton(onClick = { onNavigateTo(Destination.Splash()) }) {
+                            Text(text = stringResource(R.string.action_restart))
+                        }
+                    }
+                    SetupMenu()
+                }
             )
         }
     ) { paddingValues ->
