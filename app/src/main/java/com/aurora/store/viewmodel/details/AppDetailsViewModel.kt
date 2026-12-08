@@ -35,6 +35,7 @@ import com.aurora.store.data.ExodusRepository
 import com.aurora.store.data.event.AuthEvent
 import com.aurora.store.data.event.InstallerEvent
 import com.aurora.store.data.helper.DownloadHelper
+import com.aurora.store.data.helper.detailsAccountlessFirst
 import com.aurora.store.data.model.AppState
 import com.aurora.store.data.model.DownloadStatus
 import com.aurora.store.data.model.ExodusTracker
@@ -51,6 +52,7 @@ import com.aurora.store.data.room.favourite.FavouriteDao
 import com.aurora.store.data.room.review.LocalReview
 import com.aurora.store.data.room.review.LocalReview.Companion.toReview
 import com.aurora.store.data.room.review.ReviewDao
+import com.aurora.store.module.NoAuth
 import com.aurora.store.util.CertUtil
 import com.aurora.store.util.PackageUtil
 import com.aurora.store.util.Preferences
@@ -88,6 +90,7 @@ class AppDetailsViewModel @Inject constructor(
     val authProvider: AuthProvider,
     @ApplicationContext private val context: Context,
     private val playClient: PlayClient,
+    @NoAuth private val noAuthPlayClient: PlayClient,
     private val webPlayClient: WebPlayClient,
     private val downloadHelper: DownloadHelper,
     private val favouriteDao: FavouriteDao,
@@ -231,11 +234,24 @@ class AppDetailsViewModel @Inject constructor(
         viewModelScope.launch { _canDownload.value = playClient.supports(Capability.DOWNLOAD) }
     }
 
+    // A dispensed account answers for its own country, where the app may be missing or have no
+    // update: see detailsAccountlessFirst. Downloads already go without an account.
+    private suspend fun details(packageName: String): App {
+        if (!authProvider.isAnonymous || authProvider.authData == null) {
+            return playClient.apps.details(packageName)
+        }
+        return detailsAccountlessFirst(
+            packageNames = listOf(packageName),
+            accountless = { noAuthPlayClient.apps.details(it) },
+            withAccount = { playClient.apps.details(it) }
+        ).firstOrNull() ?: throw PlayException.NotFound()
+    }
+
     fun fetchAppDetails(packageName: String) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 _testingProgramSubscribed.value = null
-                _app.value = playClient.apps.details(packageName).copy(
+                _app.value = details(packageName).copy(
                     isInstalled = PackageUtil.isInstalled(context, packageName)
                 )
                 val existingDownload = downloadHelper.getDownload(packageName)

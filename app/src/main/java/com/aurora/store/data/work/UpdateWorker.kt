@@ -27,6 +27,7 @@ import com.aurora.store.BuildConfig
 import com.aurora.store.data.ExodusRepository
 import com.aurora.store.data.helper.DownloadHelper
 import com.aurora.store.data.helper.UpdateHelper
+import com.aurora.store.data.helper.detailsAccountlessFirst
 import com.aurora.store.data.installer.AppInstaller
 import com.aurora.store.data.model.BuildType
 import com.aurora.store.data.model.SelfUpdate
@@ -39,6 +40,7 @@ import com.aurora.store.data.room.update.IgnoredUpdateDao
 import com.aurora.store.data.room.update.Update
 import com.aurora.store.data.room.update.UpdateDao
 import com.aurora.store.data.room.update.isIgnoredBy
+import com.aurora.store.module.NoAuth
 import com.aurora.store.util.CertUtil
 import com.aurora.store.util.NotificationUtil
 import com.aurora.store.util.PackageUtil
@@ -81,6 +83,7 @@ class UpdateWorker @AssistedInject constructor(
     private val authProvider: AuthProvider,
     tokenProvider: GoogleAccountTokenProvider,
     private val playClient: PlayClient,
+    @NoAuth private val noAuthPlayClient: PlayClient,
     private val exodusRepository: ExodusRepository,
     @Assisted private val context: Context,
     @Assisted workerParams: WorkerParameters
@@ -277,10 +280,22 @@ class UpdateWorker @AssistedInject constructor(
                 emptySet()
             }
 
-            val updates = playClient.apps.details(
-                filteredPackages,
-                installed = installedApps(filteredPackages)
-            )
+            val installed = installedApps(filteredPackages)
+            fun detailsWith(client: PlayClient): suspend (List<String>) -> List<App> = { names ->
+                client.apps.details(names, installed = installed.filter { it.packageName in names })
+            }
+            // A dispensed account answers for its own country: see detailsAccountlessFirst
+            val usesDispensedAccount = authProvider.isAnonymous && authProvider.authData != null
+            val apps = if (usesDispensedAccount) {
+                detailsAccountlessFirst(
+                    packageNames = filteredPackages,
+                    accountless = detailsWith(noAuthPlayClient),
+                    withAccount = detailsWith(playClient)
+                )
+            } else {
+                detailsWith(playClient)(filteredPackages)
+            }
+            val updates = apps
                 .filter { it.displayName.isNotEmpty() }
                 .filter { PackageUtil.isUpdatable(context, it.packageName, it.versionCode) }
                 .toMutableList()
