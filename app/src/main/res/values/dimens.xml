@@ -42,6 +42,7 @@
     <dimen name="height_microg_action">96dp</dimen>
 
     <dimen name="review_height">200dp</dimen>
+    <dimen name="review_peek">48dp</dimen>
 
     <dimen name="radius_small">8dp</dimen>
     <dimen name="radius_medium">12dp</dimen>
