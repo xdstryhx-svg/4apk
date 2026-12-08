@@ -85,7 +85,7 @@ class UpdateAllChecksTest {
 
     @Test
     fun nextUpdateIsPassedOnOnlyOnceTheOneAboveIsEnqueued() = runBlocking<Unit> {
-        // Enqueueing takes its own time
+        // Enqueueing asks Play for the newest version first, which takes its own time
         val enqueued = CompletableDeferred<Unit>()
         val enqueueing = CompletableDeferred<Unit>()
         val passed = mutableListOf<String>()

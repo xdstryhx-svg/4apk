@@ -18,16 +18,13 @@ import com.aurora.extensions.TAG
 import com.aurora.extensions.isGrapheneOS
 import com.aurora.extensions.isHyperOS
 import com.aurora.extensions.isIgnoringBatteryOptimizations
-import com.aurora.gplayapi.PlayClient
 import com.aurora.gplayapi.PlayException
-import com.aurora.gplayapi.android.InstalledPatchBase
 import com.aurora.gplayapi.model.App
-import com.aurora.gplayapi.model.InstalledApp
 import com.aurora.store.BuildConfig
 import com.aurora.store.data.ExodusRepository
 import com.aurora.store.data.helper.DownloadHelper
+import com.aurora.store.data.helper.UpdateDetails
 import com.aurora.store.data.helper.UpdateHelper
-import com.aurora.store.data.helper.detailsAccountlessFirst
 import com.aurora.store.data.installer.AppInstaller
 import com.aurora.store.data.model.BuildType
 import com.aurora.store.data.model.SelfUpdate
@@ -40,7 +37,6 @@ import com.aurora.store.data.room.update.IgnoredUpdateDao
 import com.aurora.store.data.room.update.Update
 import com.aurora.store.data.room.update.UpdateDao
 import com.aurora.store.data.room.update.isIgnoredBy
-import com.aurora.store.module.NoAuth
 import com.aurora.store.util.CertUtil
 import com.aurora.store.util.NotificationUtil
 import com.aurora.store.util.PackageUtil
@@ -80,10 +76,9 @@ class UpdateWorker @AssistedInject constructor(
     private val updateDao: UpdateDao,
     private val ignoredUpdateDao: IgnoredUpdateDao,
     private val downloadHelper: DownloadHelper,
-    private val authProvider: AuthProvider,
+    authProvider: AuthProvider,
     tokenProvider: GoogleAccountTokenProvider,
-    private val playClient: PlayClient,
-    @NoAuth private val noAuthPlayClient: PlayClient,
+    private val updateDetails: UpdateDetails,
     private val exodusRepository: ExodusRepository,
     @Assisted private val context: Context,
     @Assisted workerParams: WorkerParameters
@@ -280,21 +275,7 @@ class UpdateWorker @AssistedInject constructor(
                 emptySet()
             }
 
-            val installed = installedApps(filteredPackages)
-            fun detailsWith(client: PlayClient): suspend (List<String>) -> List<App> = { names ->
-                client.apps.details(names, installed = installed.filter { it.packageName in names })
-            }
-            // A dispensed account answers for its own country: see detailsAccountlessFirst
-            val usesDispensedAccount = authProvider.isAnonymous && authProvider.authData != null
-            val apps = if (usesDispensedAccount) {
-                detailsAccountlessFirst(
-                    packageNames = filteredPackages,
-                    accountless = detailsWith(noAuthPlayClient),
-                    withAccount = detailsWith(playClient)
-                )
-            } else {
-                detailsWith(playClient)(filteredPackages)
-            }
+            val apps = updateDetails.details(filteredPackages)
             val updates = apps
                 .filter { it.displayName.isNotEmpty() }
                 .filter { PackageUtil.isUpdatable(context, it.packageName, it.versionCode) }
@@ -322,21 +303,6 @@ class UpdateWorker @AssistedInject constructor(
             }.sortedBy { it.displayName.lowercase(Locale.getDefault()) }
         }
     }
-
-    /**
-     * The installed copy of each of [packageNames], sent with the update check so Play prices
-     * each update as a patch against it; a package whose copy cannot be read is checked without
-     * one. Reads each base APK's manifest and signing block, so call it off the main thread.
-     */
-    private fun installedApps(packageNames: List<String>): List<InstalledApp> =
-        packageNames.distinct().mapNotNull { packageName ->
-            try {
-                InstalledPatchBase.installedApp(context, packageName)
-            } catch (exception: Exception) {
-                Log.w(TAG, "Failed to read the installed copy of $packageName", exception)
-                null
-            }
-        }
 
     /**
      * Fetches Aurora Store's own update from the bundled release/nightly feed and maps

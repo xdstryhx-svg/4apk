@@ -9,6 +9,7 @@ import android.content.Context
 import com.aurora.store.AuroraApp
 import com.aurora.store.data.ExodusRepository
 import com.aurora.store.data.helper.DownloadHelper
+import com.aurora.store.data.helper.UpdateDetails
 import com.aurora.store.data.model.ExodusTracker
 import com.aurora.store.data.model.StorageRequirement
 import com.aurora.store.data.room.update.Update
@@ -35,6 +36,7 @@ import kotlinx.coroutines.sync.withPermit
 @Singleton
 class UpdateStarter @Inject constructor(
     private val downloadHelper: DownloadHelper,
+    private val updateDetails: UpdateDetails,
     private val exodusRepository: ExodusRepository,
     @ApplicationContext private val context: Context
 ) {
@@ -59,11 +61,11 @@ class UpdateStarter @Inject constructor(
         download = ::download
     )
 
-    /** Downloads [update], if there is space for it */
+    /** Downloads [update] at the newest version Play offers, if there is space for it */
     fun download(update: Update) {
         scope.launch {
             if (hasSpaceFor(listOf(update))) {
-                downloadHelper.enqueueUpdate(update)
+                downloadHelper.enqueueUpdate(updateDetails.newest(update))
             }
         }
     }
@@ -73,7 +75,9 @@ class UpdateStarter @Inject constructor(
         scope.launch {
             if (!hasSpaceFor(updates)) return@launch
             val positions = reserveQueue(updates)
-            updates.forEach { downloadHelper.enqueueUpdate(it, positions[it.packageName]) }
+            updates.forEach {
+                downloadHelper.enqueueUpdate(updateDetails.newest(it), positions[it.packageName])
+            }
         }
     }
 
@@ -99,11 +103,11 @@ class UpdateStarter @Inject constructor(
 
     /**
      * Enqueues an update of "Update all" whose storage [hasSpaceFor] already checked, at the
-     * [queuePosition] reserved with [reserveQueue]. Returns once it is in the queue, so the
-     * update below is not enqueued before it.
+     * [queuePosition] reserved with [reserveQueue]. Returns once it is in the queue: asking Play
+     * for the newest version takes a while, and the update below must not be enqueued before it.
      */
     private suspend fun enqueueChecked(update: Update, queuePosition: Long?) {
-        downloadHelper.enqueueUpdate(update, queuePosition)
+        downloadHelper.enqueueUpdate(updateDetails.newest(update), queuePosition)
     }
 
     private suspend fun hasSpaceFor(updates: List<Update>): Boolean {
