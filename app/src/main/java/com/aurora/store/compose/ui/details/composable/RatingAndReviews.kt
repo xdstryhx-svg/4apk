@@ -79,7 +79,13 @@ fun RatingAndReviews(
         }
 
         else -> {
-            String.format(LocalLocale.current.platformLocale, "%.1f / 5.0", rating.average)
+            // Both numbers in the user's format, e.g. "3,9 / 5,0" and not "3,9 / 5.0"
+            String.format(
+                LocalLocale.current.platformLocale,
+                "%.1f / %.1f",
+                rating.average,
+                MAX_RATING
+            )
         }
     }
 
@@ -145,6 +151,8 @@ fun RatingAndReviews(
         }
     }
 }
+
+private const val MAX_RATING = 5F
 
 @PreviewWrapper(ThemePreviewProvider::class)
 @Preview(showBackground = true)
