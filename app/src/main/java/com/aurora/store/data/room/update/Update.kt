@@ -56,7 +56,12 @@ data class Update(
     val downloadSize: Long = 0,
     val newPermissions: List<String> = emptyList(),
     /** Play's availability of this version, the [Restriction.value] of [App.restriction] */
-    val restriction: Int = Restriction.AVAILABLE.value
+    val restriction: Int = Restriction.AVAILABLE.value,
+    /**
+     * Whether Play offers this version only to a phone, not to this device, so it is downloaded
+     * as that phone too.
+     */
+    val asPhone: Boolean = false
 ) : Parcelable {
 
     companion object {

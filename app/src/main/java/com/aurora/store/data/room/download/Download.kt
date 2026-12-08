@@ -49,7 +49,9 @@ data class Download(
     /** Only stores the files in the Download folder once downloaded, installs nothing */
     val saveOnly: Boolean = false,
     /** Place in the download queue, strictly increasing in the order downloads were enqueued */
-    val queuePosition: Long = 0
+    val queuePosition: Long = 0,
+    /** Whether Play is asked for the files as a phone, see [Update.asPhone] */
+    val asPhone: Boolean = false
 ) : Parcelable {
     val isFinished get() = status in DownloadStatus.finished
     val isRunning get() = status in DownloadStatus.running
@@ -109,7 +111,8 @@ data class Download(
             update.fileList,
             update.sharedLibs,
             update.targetSdk,
-            Date().time
+            Date().time,
+            asPhone = update.asPhone
         )
 
         fun fromExternalApk(externalApk: ExternalApk): Download = Download(
