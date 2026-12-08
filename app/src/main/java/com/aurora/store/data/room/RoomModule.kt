@@ -14,6 +14,7 @@ import com.aurora.store.data.room.MigrationHelper.MIGRATION_13_14
 import com.aurora.store.data.room.MigrationHelper.MIGRATION_14_15
 import com.aurora.store.data.room.MigrationHelper.MIGRATION_15_16
 import com.aurora.store.data.room.MigrationHelper.MIGRATION_16_17
+import com.aurora.store.data.room.MigrationHelper.MIGRATION_17_18
 import com.aurora.store.data.room.MigrationHelper.MIGRATION_1_2
 import com.aurora.store.data.room.MigrationHelper.MIGRATION_2_3
 import com.aurora.store.data.room.MigrationHelper.MIGRATION_3_4
@@ -69,7 +70,8 @@ object RoomModule {
             MIGRATION_13_14,
             MIGRATION_14_15,
             MIGRATION_15_16,
-            MIGRATION_16_17
+            MIGRATION_16_17,
+            MIGRATION_17_18
         )
         .addTypeConverter(downloadConverter)
         .addTypeConverter(accountConverter)

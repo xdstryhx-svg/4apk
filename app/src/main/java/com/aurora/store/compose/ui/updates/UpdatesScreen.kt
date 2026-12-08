@@ -86,7 +86,9 @@ fun UpdatesScreen(
             when {
                 entry.key.isSelfUpdate(context) -> self += entry
                 entry.value?.isStoredAsAwaiting() == true -> awaiting += entry
-                entry.key.isIncompatible -> incompatible += entry
+                // Also those Play does not deliver to this device, at the end, without an action
+                entry.key.isIncompatible ||
+                    entry.key.isUnavailableForDevice -> incompatible += entry
                 // Android asks for these too: Aurora isn't their installer, or Android can't
                 // read their target SDK
                 entry.key.requiresApproval(context) ||
@@ -295,9 +297,18 @@ fun UpdatesScreen(
 
                     if (incompatibleEntries.isNotEmpty()) {
                         item(key = "header_incompatible") {
+                            val anyUnavailable = incompatibleEntries.any {
+                                it.key.isUnavailableForDevice
+                            }
                             SectionHeader(
                                 title = stringResource(R.string.updates_incompatible_header),
-                                subtitle = stringResource(R.string.updates_incompatible_desc)
+                                subtitle = stringResource(
+                                    if (anyUnavailable) {
+                                        R.string.updates_unavailable_desc
+                                    } else {
+                                        R.string.updates_incompatible_desc
+                                    }
+                                )
                             )
                         }
                         updateItems(
@@ -361,6 +372,7 @@ private fun LazyListScope.updateItems(
             download = download,
             isChecking = update.packageName in checkingPackages,
             errorMessage = failures[update.packageName],
+            unavailableReason = update.unavailableReason?.let { stringResource(it) },
             onClick = {
                 onNavigateTo(Destination.AppUpdate(update))
             },

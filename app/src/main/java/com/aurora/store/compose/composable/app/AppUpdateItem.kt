@@ -40,6 +40,7 @@ fun AppUpdateItem(
     download: Download? = null,
     isChecking: Boolean = false,
     errorMessage: String? = null,
+    unavailableReason: String? = null,
     onClick: () -> Unit = {},
     onUpdate: () -> Unit = {},
     onCancel: () -> Unit = {},
@@ -115,6 +116,15 @@ fun AppUpdateItem(
                     overflow = TextOverflow.Ellipsis
                 )
                 when {
+                    // Play does not deliver it to this device: say why, there is nothing to do
+                    unavailableReason != null -> Text(
+                        text = unavailableReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
                     // A failed install keeps its files and waits again; still say why it failed
                     failed || (awaitingInstall && errorMessage != null) -> Text(
                         text = errorMessage ?: stringResource(R.string.download_failed),
@@ -133,6 +143,11 @@ fun AppUpdateItem(
                     )
                 }
             }
+        }
+        // An update Play does not deliver to this device has no action
+        if (unavailableReason != null && onUnignore == null) {
+            Spacer(Modifier.width(dimensionResource(R.dimen.spacing_medium)))
+            return@Row
         }
         when {
             onUnignore != null -> {

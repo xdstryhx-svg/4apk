@@ -11,11 +11,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Parcelable
 import androidx.annotation.RequiresApi
+import androidx.annotation.StringRes
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.aurora.gplayapi.model.App
 import com.aurora.gplayapi.model.AppFile
+import com.aurora.gplayapi.model.Restriction
 import com.aurora.store.BuildConfig
+import com.aurora.store.R
 import com.aurora.store.data.installer.AppInstaller
 import com.aurora.store.data.model.Installer
 import com.aurora.store.data.room.AppFileParceler
@@ -51,7 +54,9 @@ data class Update(
      * file sizes; [size] stays the full install size for storage checks.
      */
     val downloadSize: Long = 0,
-    val newPermissions: List<String> = emptyList()
+    val newPermissions: List<String> = emptyList(),
+    /** Play's availability of this version, the [Restriction.value] of [App.restriction] */
+    val restriction: Int = Restriction.AVAILABLE.value
 ) : Parcelable {
 
     companion object {
@@ -79,7 +84,8 @@ data class Update(
                     installedVersionCode(context, app.packageName),
                     certificateHashes.isNotEmpty()
                 ) + estimateLibrariesSize(context, app.dependencies.dependentLibraries),
-                PackageUtil.getNewPermissions(context, app.packageName, app.permissions)
+                PackageUtil.getNewPermissions(context, app.packageName, app.permissions),
+                app.restriction.value
             )
         }
 
@@ -141,6 +147,25 @@ data class Update(
     }
 
     fun isSelfUpdate(context: Context): Boolean = packageName == context.packageName
+
+    /**
+     * Whether Play does not deliver this version to this device: its [restriction] concerns the
+     * device itself, e.g. a phone app sideloaded on a TV, whose delivery then fails with
+     * AppNotSupported. A restriction to a country is none: delivery without an account still
+     * works for those.
+     */
+    val isUnavailableForDevice: Boolean get() = unavailableReason != null
+
+    /** Why Play does not deliver this version to this device, or null, see [isUnavailableForDevice] */
+    @get:StringRes
+    val unavailableReason: Int?
+        get() = when (Restriction.forValue(restriction)) {
+            Restriction.UNAVAILABLE_DEVICE_HARDWARE -> R.string.update_unavailable_hardware
+            Restriction.UNAVAILABLE_DEVICE_SDK_LEVEL -> R.string.update_unavailable_sdk
+            Restriction.UNAVAILABLE_INSUFFICIENT_RAM -> R.string.update_unavailable_ram
+            Restriction.UNAVAILABLE_DEVICE_CARRIER -> R.string.update_unavailable_carrier
+            else -> null
+        }
 
     fun isInstalled(context: Context): Boolean = PackageUtil.isInstalled(context, packageName)
 

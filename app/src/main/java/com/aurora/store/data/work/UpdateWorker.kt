@@ -165,9 +165,10 @@ class UpdateWorker @AssistedInject constructor(
                 .filter { if (!isExtendedUpdateEnabled) it.hasValidCert else true }
                 .filterNot { it.isIgnoredBy(ignoreRules) }
 
-            // Incompatible updates (e.g. system app updates on HyperOS / GrapheneOS) are
-            // surfaced in the UI but excluded from notifications and auto-install.
-            val updates = allUpdates.filterNot { it.isIncompatible }
+            // Incompatible updates (e.g. system app updates on HyperOS / GrapheneOS, or apps
+            // Play does not deliver to this device) are surfaced in the UI but excluded from
+            // notifications and auto-install.
+            val updates = allUpdates.filterNot { it.isIncompatible || it.isUnavailableForDevice }
 
             if (updates.isEmpty() || updateMode == UpdateMode.CHECK_ONLY) {
                 Log.i(TAG, "Found ${updates.size} updates")
