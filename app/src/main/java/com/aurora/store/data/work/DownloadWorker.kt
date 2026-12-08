@@ -149,6 +149,7 @@ class DownloadWorker @AssistedInject constructor(
 
     inner class NoNetworkException : Exception(context.getString(R.string.title_no_network))
     inner class NothingToDownloadException : Exception(context.getString(R.string.purchase_no_file))
+    inner class SaveFailedException : Exception(context.getString(R.string.download_save_failed))
     inner class DownloadFailedException : Exception(context.getString(R.string.download_failed))
     inner class DownloadCancelledException :
         Exception(context.getString(R.string.download_canceled))
@@ -367,6 +368,14 @@ class DownloadWorker @AssistedInject constructor(
 
     private suspend fun onSuccess(): Result {
         return withContext(NonCancellable) {
+            // Only to be saved: stored in the Download folder, nothing installs
+            if (!download.installsWhenDownloaded) {
+                return@withContext if (ExportWorker.saveToDownloads(context, download)) {
+                    Result.success()
+                } else {
+                    onFailure(SaveFailedException())
+                }
+            }
             return@withContext try {
                 // Update the ongoing foreground notification to reflect the install phase,
                 // so the user sees a clean "Downloading -> Installing" progression instead of
@@ -1035,12 +1044,13 @@ class DownloadWorker @AssistedInject constructor(
                 // Silently-installable apps install automatically and get a single
                 // "installed" notification afterwards, so a separate "download complete"
                 // notice is just noise. Only surface completion when the user must act on it
-                // (tap to install).
-                val needsUserAction = !AppInstaller.canInstallSilently(
-                    context,
-                    download.packageName,
-                    download.targetSdk
-                )
+                // (tap to install). Saved files get the notification of their export.
+                val needsUserAction = download.installsWhenDownloaded &&
+                    !AppInstaller.canInstallSilently(
+                        context,
+                        download.packageName,
+                        download.targetSdk
+                    )
                 if (!needsUserAction) {
                     notificationManager.cancel(download.packageName.hashCode())
                     return

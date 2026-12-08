@@ -168,6 +168,7 @@
     <string name="download_eta_min">%1$dm %2$ds left</string>
     <string name="download_eta_sec">%1$ds left</string>
     <string name="download_failed">"Download failed"</string>
+    <string name="download_save_failed">Could not save the files in the Download folder</string>
     <string name="download_version_unavailable">Version %1$d isn\'t available for this device</string>
     <string name="download_failed_storage">Not enough storage space to download this app</string>
     <string name="download_signing_key_rotated">Sign in with a Google account to update this app: its signing key has changed, and anonymous downloads can\'t handle that</string>
@@ -552,6 +553,7 @@
     <string name="manual_download_select_version">Select a version</string>
     <string name="manual_download_no_versions">No known versions found</string>
     <string name="manual_download_older_version">Older than the installed version. Only possible after uninstalling, which loses its data, or on a rooted device.</string>
+    <string name="manual_download_save_apk">Save APK</string>
     <string name="manual_download_availability_warning">Some versions may be unavailable to download or incompatible with your device.</string>
 
     <!-- WelcomeFragment -->

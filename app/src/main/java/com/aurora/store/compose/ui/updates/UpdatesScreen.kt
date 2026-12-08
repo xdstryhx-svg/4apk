@@ -339,7 +339,8 @@ fun UpdatesScreen(
 private fun Download?.isActive(): Boolean {
     if (this == null) return false
     if (isAwaitingInstall) return false
-    return !isFinished || status == DownloadStatus.COMPLETED
+    // Saved files are done once downloaded, nothing installs
+    return !isFinished || (status == DownloadStatus.COMPLETED && installsWhenDownloaded)
 }
 
 private fun LazyListScope.updateItems(

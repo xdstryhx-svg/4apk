@@ -220,6 +220,7 @@ fun AppDetailsScreen(
                     storageWarning = storageWarning,
                     onDismissStorageWarning = { storageWarning = null },
                     onDownload = { requestedApp -> viewModel.enqueueDownload(requestedApp) },
+                    onSaveApk = { requestedApp -> viewModel.enqueueSaveApk(requestedApp) },
                     onDownloadWith = { requestedApp, accountId ->
                         viewModel.enqueueDownloadWith(requestedApp, accountId)
                     },
@@ -330,6 +331,7 @@ private fun ScreenContentApp(
     storageWarning: StorageRequirement? = null,
     onDismissStorageWarning: () -> Unit = {},
     onDownload: (requestedApp: App) -> Unit = {},
+    onSaveApk: (requestedApp: App) -> Unit = {},
     onDownloadWith: (requestedApp: App, accountId: String) -> Unit = { _, _ -> },
     onFavorite: () -> Unit = {},
     onCancelDownload: () -> Unit = {},
@@ -873,7 +875,11 @@ private fun ScreenContentApp(
 
         is ExtraScreen.ManualDownload -> ManualDownloadScreen(
             packageName = app.packageName,
-            onRequestInstall = { requestedApp -> onInstall(requestedApp) }
+            onRequestInstall = { requestedApp -> onInstall(requestedApp) },
+            onRequestSave = { requestedApp ->
+                onSaveApk(requestedApp)
+                onNavigateBack()
+            }
         )
 
         is ExtraScreen.MicroG -> MicroGScreen(

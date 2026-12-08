@@ -32,6 +32,7 @@ import com.aurora.store.data.room.download.DownloadDao
 import com.aurora.store.data.room.suite.ExternalApk
 import com.aurora.store.data.room.update.Update
 import com.aurora.store.data.work.DownloadWorker
+import com.aurora.store.data.work.ExportWorker
 import com.aurora.store.util.NotificationUtil
 import com.aurora.store.util.PackageUtil
 import com.aurora.store.util.PathUtil
@@ -188,9 +189,14 @@ class DownloadHelper @Inject constructor(
     private suspend fun recoverStalledInstalls(downloads: List<Download>) {
         downloads.filter {
             it.packageName != context.packageName &&
-                it.status in setOf(DownloadStatus.COMPLETED, DownloadStatus.INSTALLING) &&
-                it.hasDownloadedFiles(context) &&
-                !PackageUtil.isInstalled(context, it.packageName, it.versionCode)
+                it.isStalledInstall(
+                    hasFiles = it.hasDownloadedFiles(context),
+                    isInstalledAtVersion = PackageUtil.isInstalled(
+                        context,
+                        it.packageName,
+                        it.versionCode
+                    )
+                )
         }.forEach {
             Log.i(TAG, "Recovering stalled install for ${it.packageName}")
             downloadDao.updateStatus(it.packageName, DownloadStatus.AWAITING_INSTALL)
@@ -299,6 +305,15 @@ class DownloadHelper @Inject constructor(
     }
 
     /**
+     * Enqueues an app for download only: its files are stored in the Download folder, as an
+     * export does, and nothing is installed.
+     * @param app [App] to download, at the version to save
+     */
+    suspend fun enqueueSaveApk(app: App) {
+        enqueue(Download.fromApp(app, saveOnly = true))
+    }
+
+    /**
      * Enqueues an app for download using a chosen account. Binding to the default clears any
      * existing binding; a non-default account is persisted so future updates use it.
      */
@@ -345,30 +360,40 @@ class DownloadHelper @Inject constructor(
      *   to [DownloadStatus.QUEUED] and re-download it.
      *
      * A genuinely newer version, or a previously failed/cancelled download whose files are
-     * gone, falls through and is (re)enqueued.
+     * gone, falls through and is (re)enqueued. A download only to be saved stores the files
+     * already downloaded instead of installing them, see [enqueueActionFor].
      */
     private suspend fun enqueue(download: Download, queuePosition: Long? = null) {
         clearFailure(download.packageName)
         val existing = getDownload(download.packageName)
-        if (existing != null && existing.versionCode == download.versionCode) {
-            if (existing.canInstall(context)) {
+        val canInstallExisting = existing?.canInstall(context) == true
+        when (enqueueActionFor(existing, download, canInstallExisting)) {
+            EnqueueAction.INSTALL_EXISTING -> {
                 Log.i(TAG, "${download.packageName} already downloaded, installing directly")
                 runCatching {
-                    appInstaller.getPreferredInstaller(notifyOnFallback = true).install(existing)
+                    appInstaller.getPreferredInstaller(notifyOnFallback = true).install(existing!!)
                 }.onFailure { Log.e(TAG, "Failed to install ${download.packageName}", it) }
-                return
             }
-            if (existing.isActive) {
-                Log.i(
-                    TAG,
-                    "Skipping enqueue for ${download.packageName}; already ${existing.status}"
-                )
-                return
+
+            EnqueueAction.SAVE_EXISTING -> {
+                Log.i(TAG, "${download.packageName} already downloaded, saving its files")
+                if (!ExportWorker.saveToDownloads(context, existing!!)) {
+                    recordFailure(
+                        download.packageName,
+                        context.getString(R.string.download_save_failed)
+                    )
+                }
             }
+
+            EnqueueAction.SKIP -> Log.i(
+                TAG,
+                "Skipping enqueue for ${download.packageName}; already ${existing?.status}"
+            )
+
+            EnqueueAction.INSERT -> downloadDao.insert(
+                download.copy(queuePosition = queuePosition ?: queuePositions.reserve(1))
+            )
         }
-        downloadDao.insert(
-            download.copy(queuePosition = queuePosition ?: queuePositions.reserve(1))
-        )
     }
 
     suspend fun installPending(packageName: String): Boolean {
@@ -516,6 +541,8 @@ class DownloadHelper @Inject constructor(
         )
         downloadDao.downloads().firstOrNull()
             ?.filter { it.status in cancellableStatuses }
+            // A download only saved is done once COMPLETED, nothing left to cancel
+            ?.filterNot { it.status == DownloadStatus.COMPLETED && !it.installsWhenDownloaded }
             ?.filter { if (updatesOnly) it.isInstalled else true }
             ?.forEach {
                 if (it.status == DownloadStatus.INSTALLING) {
@@ -576,3 +603,39 @@ class DownloadHelper @Inject constructor(
             )
     }
 }
+
+/** What [DownloadHelper] does with a download the user asked for */
+internal enum class EnqueueAction { INSERT, INSTALL_EXISTING, SAVE_EXISTING, SKIP }
+
+/**
+ * What to do with the [request] for a download, given the [existing] record of its package. The
+ * same version, already downloaded ([canInstallExisting]), is installed or saved from its files;
+ * still being downloaded, it is left alone. Anything else is downloaded.
+ */
+internal fun enqueueActionFor(
+    existing: Download?,
+    request: Download,
+    canInstallExisting: Boolean
+): EnqueueAction {
+    if (existing != null && existing.versionCode == request.versionCode) {
+        if (canInstallExisting) {
+            return if (request.installsWhenDownloaded) {
+                EnqueueAction.INSTALL_EXISTING
+            } else {
+                EnqueueAction.SAVE_EXISTING
+            }
+        }
+        if (existing.isActive) return EnqueueAction.SKIP
+    }
+    return EnqueueAction.INSERT
+}
+
+/**
+ * Whether this download was to be installed and its install never finished, so it waits for the
+ * user's confirmation again. A download that was only saved is no install.
+ */
+internal fun Download.isStalledInstall(hasFiles: Boolean, isInstalledAtVersion: Boolean): Boolean =
+    installsWhenDownloaded &&
+        status in setOf(DownloadStatus.COMPLETED, DownloadStatus.INSTALLING) &&
+        hasFiles &&
+        !isInstalledAtVersion

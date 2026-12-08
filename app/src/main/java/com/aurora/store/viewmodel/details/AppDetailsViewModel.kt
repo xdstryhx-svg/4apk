@@ -437,6 +437,13 @@ class AppDetailsViewModel @Inject constructor(
         }
     }
 
+    /** Downloads [app] at its version only to store its files in the Download folder */
+    fun enqueueSaveApk(app: App) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (hasSpaceFor(app)) downloadHelper.enqueueSaveApk(app)
+        }
+    }
+
     fun enqueueDownloadWith(app: App, accountId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             if (hasSpaceFor(app)) downloadHelper.enqueueApp(app, accountId)
@@ -517,7 +524,13 @@ class AppDetailsViewModel @Inject constructor(
 
         DownloadStatus.VERIFYING -> AppState.Verifying
 
-        DownloadStatus.COMPLETED,
+        // Saved files are done once downloaded, nothing installs
+        DownloadStatus.COMPLETED -> if (isInstalled || !download.installsWhenDownloaded) {
+            defaultAppState
+        } else {
+            AppState.Installing(0F)
+        }
+
         DownloadStatus.INSTALLING -> if (isInstalled) defaultAppState else AppState.Installing(0F)
 
         else -> defaultAppState

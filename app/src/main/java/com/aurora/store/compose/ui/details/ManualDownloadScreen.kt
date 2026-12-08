@@ -6,8 +6,6 @@
 
 package com.aurora.store.compose.ui.details
 
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -75,6 +73,7 @@ import kotlinx.coroutines.launch
 fun ManualDownloadScreen(
     packageName: String,
     onRequestInstall: (requestedApp: App) -> Unit,
+    onRequestSave: (requestedApp: App) -> Unit = {},
     viewModel: AppDetailsViewModel = hiltViewModel(key = packageName),
     windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfoV2()
 ) {
@@ -99,19 +98,19 @@ fun ManualDownloadScreen(
         versions = versions,
         lookupInProgress = lookupInProgress,
         onLookup = viewModel::lookupVersions,
-        onRequestInstall = { versionCode ->
-            val requestedApp = app!!.copy(
-                versionCode = versionCode,
-                dependencies = app!!.dependencies.copy(
-                    dependentLibraries = app!!.dependencies.dependentLibraries.map { lib ->
-                        lib.copy(versionCode = versionCode)
-                    }
-                )
-            )
-            onRequestInstall(requestedApp)
-        }
+        onRequestInstall = { versionCode -> onRequestInstall(app!!.atVersion(versionCode)) },
+        onRequestSave = { versionCode -> onRequestSave(app!!.atVersion(versionCode)) }
     )
 }
+
+private fun App.atVersion(versionCode: Long): App = copy(
+    versionCode = versionCode,
+    dependencies = dependencies.copy(
+        dependentLibraries = dependencies.dependentLibraries.map { lib ->
+            lib.copy(versionCode = versionCode)
+        }
+    )
+)
 
 @Composable
 private fun ScreenContent(
@@ -123,9 +122,9 @@ private fun ScreenContent(
     lookupInProgress: Boolean = false,
     onLookup: () -> Unit = {},
     onRequestInstall: (versionCode: Long) -> Unit = {},
+    onRequestSave: (versionCode: Long) -> Unit = {},
     windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfoV2()
 ) {
-    val activity = LocalActivity.current as? ComponentActivity
     val coroutineScope = rememberCoroutineScope()
     val snackBarHostState = remember { SnackbarHostState() }
     val errorMessage = stringResource(R.string.manual_download_version_error)
@@ -250,12 +249,17 @@ private fun ScreenContent(
                     dimensionResource(R.dimen.spacing_medium)
                 )
             ) {
+                // Back leaves through the arrow at the top. Saving works for older versions too.
                 FilledTonalButton(
                     modifier = Modifier.weight(1F),
-                    onClick = { activity?.onBackPressedDispatcher?.onBackPressed() }
+                    enabled = !state.inProgress() && versionCode.text.isNotBlank(),
+                    onClick = {
+                        onRequestSave(versionCode.text.toLong())
+                        focusManager.clearFocus()
+                    }
                 ) {
                     Text(
-                        text = stringResource(R.string.action_close),
+                        text = stringResource(R.string.manual_download_save_apk),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

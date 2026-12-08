@@ -595,14 +595,19 @@ object NotificationUtil {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
 
+    /**
+     * @param mimeType Type of the exported file, so sharing and opening it offer the apps that
+     *   take it, e.g. installers for an APK
+     */
     fun getExportStatusNotification(
         context: Context,
         displayName: String,
         uri: Uri,
-        success: Boolean
+        success: Boolean,
+        mimeType: String = "application/zip"
     ): Notification {
         val intent = Intent(Intent.ACTION_SEND).apply {
-            setDataAndType(uri, "application/zip")
+            setDataAndType(uri, mimeType)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
             putExtra(Intent.EXTRA_STREAM, uri)
         }
@@ -623,7 +628,7 @@ object NotificationUtil {
         val builder = NotificationCompat.Builder(context, Constants.NOTIFICATION_CHANNEL_EXPORT)
             .setSmallIcon(R.drawable.ic_file_copy)
             .setContentTitle(displayName).setContentText(content)
-            .setContentIntent(getContentIntentForExport(context, uri))
+            .setContentIntent(getContentIntentForExport(context, uri, mimeType))
             .setAutoCancel(true)
 
         if (success) {
@@ -638,9 +643,13 @@ object NotificationUtil {
         return builder.build()
     }
 
-    private fun getContentIntentForExport(context: Context, uri: Uri): PendingIntent? {
+    private fun getContentIntentForExport(
+        context: Context,
+        uri: Uri,
+        mimeType: String
+    ): PendingIntent? {
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/zip")
+            setDataAndType(uri, mimeType)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
         }
         return PendingIntentCompat.getActivity(
