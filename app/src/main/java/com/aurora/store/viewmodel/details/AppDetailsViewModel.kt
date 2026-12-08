@@ -52,12 +52,14 @@ import com.aurora.store.data.room.favourite.FavouriteDao
 import com.aurora.store.data.room.review.LocalReview
 import com.aurora.store.data.room.review.LocalReview.Companion.toReview
 import com.aurora.store.data.room.review.ReviewDao
+import com.aurora.store.data.room.update.Update
 import com.aurora.store.module.NoAuth
 import com.aurora.store.util.CertUtil
 import com.aurora.store.util.PackageUtil
 import com.aurora.store.util.Preferences
 import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_EXTENDED
 import com.aurora.store.util.StorageUtil
+import com.aurora.store.viewmodel.all.UpdateStarter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ConcurrentHashMap
@@ -76,6 +78,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -98,7 +101,8 @@ class AppDetailsViewModel @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val json: Json,
     private val accountRepository: AccountRepository,
-    private val exodusRepository: ExodusRepository
+    private val exodusRepository: ExodusRepository,
+    private val updateStarter: UpdateStarter
 ) : ViewModel() {
 
     private val _app = MutableStateFlow<App?>(null)
@@ -108,7 +112,12 @@ class AppDetailsViewModel @Inject constructor(
     val state = _state.asStateFlow()
 
     private val _storageWarning = MutableSharedFlow<StorageRequirement>()
-    val storageWarning = _storageWarning.asSharedFlow()
+
+    // Also the warnings of updates, which download the way the Updates list's do
+    val storageWarning = merge(_storageWarning, updateStarter.storageWarning)
+
+    /** The tracker checks before updates, the same as the Updates list's */
+    val updateChecks get() = updateStarter.checks
 
     private val _suggestionsBundle = MutableStateFlow<StreamBundle?>(null)
     val suggestionsBundle: StateFlow<StreamBundle?> = _suggestionsBundle.asStateFlow()
@@ -442,6 +451,9 @@ class AppDetailsViewModel @Inject constructor(
         return requirement.isSufficient
     }
 
+    /** Downloads [update] as the Updates list downloads its updates */
+    fun update(update: Update) = updateStarter.download(update)
+
     fun cancelDownload(app: App) {
         viewModelScope.launch { downloadHelper.cancelDownload(app.packageName) }
     }
@@ -608,9 +620,6 @@ class AppDetailsViewModel @Inject constructor(
             }
         }
     }
-
-    suspend fun getNewTrackers(packageName: String, installedVersionCode: Long) =
-        exodusRepository.newTrackers(packageName, installedVersionCode)
 
     private fun fetchPlexusReport(packageName: String) {
         viewModelScope.launch(Dispatchers.IO) {

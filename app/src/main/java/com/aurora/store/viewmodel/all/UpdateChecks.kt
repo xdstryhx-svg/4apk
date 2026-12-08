@@ -137,6 +137,9 @@ class UpdateChecks(
         drop(update.packageName)
     }
 
+    /** The check of [packageName]'s update as the app's details page starts and shows it */
+    fun forApp(packageName: String) = AppUpdateCheck(this, packageName)
+
     private fun hold(update: Update, trackers: List<ExodusTracker>) {
         _held.update { it + (update to trackers) }
     }
@@ -148,4 +151,35 @@ class UpdateChecks(
     private fun publish() {
         _checking.value = jobs.keys.toSet()
     }
+}
+
+/**
+ * The update of one app as its details page starts and shows it: through the [checks] of the
+ * Updates list, not a check of its own. A check started on the page goes on once the page is
+ * closed, its row in the list shows it, and its question about new trackers then waits where the
+ * list asks its questions. A check the list started shows on the page and can be cancelled or
+ * answered there.
+ */
+class AppUpdateCheck internal constructor(
+    private val checks: UpdateChecks,
+    private val packageName: String
+) {
+    /** Whether the app's update is being checked, of the [UpdateChecks.checking] packages */
+    fun isChecking(checking: Set<String>): Boolean = packageName in checking
+
+    /** The app's update with its new trackers, of the [UpdateChecks.held] ones, or null */
+    fun question(held: List<Pair<Update, List<ExodusTracker>>>) =
+        held.firstOrNull { it.first.packageName == packageName }
+
+    /** See [UpdateChecks.checkThenUpdate] */
+    fun start(update: Update) = checks.checkThenUpdate(update)
+
+    /** See [UpdateChecks.cancel] */
+    fun cancel() = checks.cancel(packageName)
+
+    /** See [UpdateChecks.confirmed] */
+    fun confirmed(update: Update) = checks.confirmed(update)
+
+    /** See [UpdateChecks.declined] */
+    fun declined(update: Update) = checks.declined(update)
 }
