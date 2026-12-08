@@ -54,18 +54,7 @@ fun UpdatesScreen(
     val alwaysPrompted by viewModel.alwaysPrompted.collectAsStateWithLifecycle()
 
     val updateMap = remember(updates, downloads, installing) {
-        updates?.associateWith { update ->
-            downloads.find {
-                it.packageName == update.packageName &&
-                    it.versionCode == update.versionCode
-            }?.let {
-                if (it.isAwaitingInstall && it.packageName in installing) {
-                    it.copy(status = DownloadStatus.INSTALLING)
-                } else {
-                    it
-                }
-            }
-        }
+        updates?.associateWith { update -> rowDownload(update, downloads, installing) }
     }
 
     val groupedUpdates = remember(updateMap, downloads, alwaysPrompted) {

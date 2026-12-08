@@ -57,7 +57,7 @@ fun AppUpdateItem(
     // shown, e.g. while Aurora was in the background): say so and offer to install it now.
     val awaitingInstall = download?.isAwaitingInstall == true
     val failed = download?.status == DownloadStatus.FAILED
-    val shownSize = if (update.downloadSize > 0) update.downloadSize else update.size
+    val version = rowVersion(update, download)
     val progress = if (download?.status == DownloadStatus.DOWNLOADING) {
         download.progress.toFloat()
     } else {
@@ -109,7 +109,8 @@ fun AppUpdateItem(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${update.versionName}  •  ${CommonUtil.addSiPrefix(shownSize)}",
+                    text = listOfNotNull(version.name, version.size?.let(CommonUtil::addSiPrefix))
+                        .joinToString("  •  "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -188,6 +189,29 @@ fun AppUpdateItem(
         }
         Spacer(Modifier.width(dimensionResource(R.dimen.spacing_medium)))
     }
+}
+
+/** What the row of an update names of the version it offers or downloads, see [rowVersion] */
+internal data class RowVersion(val name: String, val size: Long?)
+
+/**
+ * The version the row of [update] names, with its size. While the row's [download] is one of
+ * another version, see rowDownload, the row's progress and Cancel are that download's, so the row
+ * names that version. A download keeps no version name: it is named by its version code, as the
+ * version picker names a version without one. Its size is that of the files Play sent for it,
+ * unknown before: the size it was enqueued with is that of the version on the app's details, also
+ * when manual download picked another one.
+ */
+internal fun rowVersion(update: Update, download: Download?): RowVersion {
+    if (download == null || download.versionCode == update.versionCode) {
+        return RowVersion(
+            update.versionName,
+            if (update.downloadSize > 0) update.downloadSize else update.size
+        )
+    }
+    val size = download.fileList.sumOf { it.size } +
+        download.sharedLibs.sumOf { lib -> lib.fileList.sumOf { it.size } }
+    return RowVersion(download.versionCode.toString(), size.takeIf { it > 0 })
 }
 
 @PreviewWrapper(ThemePreviewProvider::class)
