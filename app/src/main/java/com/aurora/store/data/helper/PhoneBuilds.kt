@@ -11,6 +11,7 @@ import com.aurora.gplayapi.android.AndroidLogger
 import com.aurora.gplayapi.device.DeviceProfile
 import com.aurora.gplayapi.device.DeviceRegistry
 import com.aurora.gplayapi.model.App
+import com.aurora.gplayapi.model.AppFile
 import com.aurora.gplayapi.model.Restriction
 import com.aurora.gplayapi.net.HttpEngine
 import com.aurora.gplayapi.session.DefaultPlaySessions
@@ -112,3 +113,31 @@ internal suspend fun withPhoneBuilds(
         }
     }
 }
+
+/**
+ * The names of the native code splits among [files] for a processor type that is not among
+ * [deviceAbis], such as config.arm64_v8a.apk for a device with a 32-bit processor.
+ *
+ * Play does not always pick a phone build's native code by the processor types the phone's
+ * profile names: it has sent rm_5_pro, named with 32-bit types only, the 64-bit code. The
+ * installer refuses a split the device cannot run, but only after the whole download.
+ */
+internal fun foreignAbiSplits(files: List<AppFile>, deviceAbis: List<String>): List<String> {
+    val runs = deviceAbis.map { it.replace('-', '_') }
+    return files.map { it.name }.filter { name ->
+        val abi = name.removePrefix("config.").removeSuffix(".apk")
+        name.startsWith("config.") && abi in SPLIT_ABIS && abi !in runs
+    }
+}
+
+// Every processor type Android has had, spelt as split names spell it
+private val SPLIT_ABIS = setOf(
+    "armeabi",
+    "armeabi_v7a",
+    "arm64_v8a",
+    "x86",
+    "x86_64",
+    "mips",
+    "mips64",
+    "riscv64"
+)

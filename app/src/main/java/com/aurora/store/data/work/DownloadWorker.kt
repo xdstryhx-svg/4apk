@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.util.Log
 import androidx.core.content.getSystemService
 import androidx.core.graphics.scale
@@ -39,6 +40,7 @@ import com.aurora.store.data.AccountRepository
 import com.aurora.store.data.event.InstallerEvent
 import com.aurora.store.data.helper.DownloadHelper
 import com.aurora.store.data.helper.PhoneBuilds
+import com.aurora.store.data.helper.foreignAbiSplits
 import com.aurora.store.data.installer.AppInstaller
 import com.aurora.store.data.model.Algorithm
 import com.aurora.store.data.model.DownloadInfo
@@ -168,6 +170,9 @@ class DownloadWorker @AssistedInject constructor(
     inner class InsufficientStorageException :
         Exception(context.getString(R.string.download_failed_storage))
 
+    inner class ForeignAbiException(splits: List<String>) :
+        Exception("Native code for another processor type: ${splits.joinToString()}")
+
     override suspend fun doWork(): Result {
         super.doWork()
 
@@ -271,6 +276,11 @@ class DownloadWorker @AssistedInject constructor(
             }
         }
         files.addAll(download.fileList)
+
+        if (deliveryClient === phoneBuilds.client) {
+            val foreign = foreignAbiSplits(files, Build.SUPPORTED_ABIS.toList())
+            if (foreign.isNotEmpty()) return onFailure(ForeignAbiException(foreign))
+        }
 
         // Files Play patched against the installed copy are fetched as patches, which progress
         // counts by the patch's bytes rather than the whole file's.
@@ -455,7 +465,8 @@ class DownloadWorker @AssistedInject constructor(
 
                     else -> {
                         val userMessage = when (exception) {
-                            is PlayException.AppNotSupported -> context.getString(
+                            is PlayException.AppNotSupported,
+                            is ForeignAbiException -> context.getString(
                                 R.string.download_version_unavailable,
                                 download.versionCode
                             )
