@@ -56,6 +56,19 @@ abstract class InstallerBase(private val context: Context) : IInstaller {
 
             else -> context.getString(R.string.installer_status_failure)
         }
+
+        /**
+         * The reason of a failed install, from the installer's [statusMessage] where it says more
+         * than the [status], see [InstallFailure].
+         */
+        fun getErrorString(context: Context, status: Int, statusMessage: String?): String =
+            when (installFailureOf(statusMessage)) {
+                InstallFailure.Downgrade -> context.getString(
+                    R.string.installer_status_failure_downgrade
+                )
+
+                null -> getErrorString(context, status)
+            }
     }
 
     var download: Download? = null

@@ -233,6 +233,7 @@
     <string name="installer_status_failure_incompatible">"Incompatible app"</string>
     <string name="installer_status_failure_invalid">"Invalid or corrupted APK"</string>
     <string name="installer_status_failure_storage">"Insufficient memory space"</string>
+    <string name="installer_status_failure_downgrade">"This version is older than the installed one. Android only installs it after the app is uninstalled (its data is lost) or with root."</string>
     <string name="installer_status_success">"Successfully installed"</string>
     <string name="menu_disclaimer">"Disclaimer"</string>
     <string name="menu_license">"License"</string>
@@ -549,6 +550,7 @@
     <string name="manual_download_lookup">Look up versions</string>
     <string name="manual_download_select_version">Select a version</string>
     <string name="manual_download_no_versions">No known versions found</string>
+    <string name="manual_download_older_version">Older than the installed version. Only possible after uninstalling, which loses its data, or on a rooted device.</string>
     <string name="manual_download_availability_warning">Some versions may be unavailable to download or incompatible with your device.</string>
 
     <!-- WelcomeFragment -->

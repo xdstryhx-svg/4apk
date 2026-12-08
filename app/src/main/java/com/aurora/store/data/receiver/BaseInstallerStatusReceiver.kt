@@ -90,7 +90,7 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
             } else {
                 AuroraApp.enqueuedInstalls.remove(packageName)
                 if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
-                    notifyUser(context, packageName, displayName, status)
+                    notifyUser(context, packageName, displayName, status, extra)
                 }
 
                 postStatus(status, packageName, extra, context)
@@ -119,13 +119,14 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
         context: Context,
         packageName: String,
         displayName: String,
-        status: Int
+        status: Int,
+        extra: String?
     ) {
         NotificationUtil.notifyInstallFailed(
             context,
             packageName,
             displayName,
-            InstallerBase.getErrorString(context, status)
+            InstallerBase.getErrorString(context, status, extra)
         )
     }
 
@@ -178,7 +179,7 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
 
             else -> InstallerEvent.Failed(
                 packageName = packageName,
-                error = InstallerBase.getErrorString(context, status),
+                error = InstallerBase.getErrorString(context, status, extra),
                 extra = extra,
                 cancelled = status == PackageInstaller.STATUS_FAILURE_ABORTED
             )

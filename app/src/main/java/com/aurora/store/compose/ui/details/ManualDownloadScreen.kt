@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
@@ -63,8 +64,10 @@ import com.aurora.store.compose.composable.TopAppBar
 import com.aurora.store.compose.preview.AppPreviewProvider
 import com.aurora.store.compose.preview.ThemePreviewProvider
 import com.aurora.store.compose.ui.sheets.VersionPickerSheet
+import com.aurora.store.data.installer.base.isDowngrade
 import com.aurora.store.data.model.AppState
 import com.aurora.store.data.model.VersionEntry
+import com.aurora.store.util.PackageUtil
 import com.aurora.store.viewmodel.details.AppDetailsViewModel
 import kotlinx.coroutines.launch
 
@@ -79,6 +82,10 @@ fun ManualDownloadScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val versions by viewModel.exodusVersions.collectAsStateWithLifecycle()
     val lookupInProgress by viewModel.versionLookupInProgress.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val installedVersionCode = remember(packageName, state) {
+        PackageUtil.getInstalledVersionCode(context, packageName).takeIf { it > 0 }
+    }
     val topAppBarTitle = when {
         windowAdaptiveInfo.isWindowCompact -> app!!.displayName
         else -> stringResource(R.string.title_manual_download)
@@ -88,6 +95,7 @@ fun ManualDownloadScreen(
         state = state,
         topAppBarTitle = topAppBarTitle,
         currentVersionCode = app!!.versionCode,
+        installedVersionCode = installedVersionCode,
         versions = versions,
         lookupInProgress = lookupInProgress,
         onLookup = viewModel::lookupVersions,
@@ -110,6 +118,7 @@ private fun ScreenContent(
     state: AppState = AppState.Unavailable,
     topAppBarTitle: String? = null,
     currentVersionCode: Long = 0L,
+    installedVersionCode: Long? = null,
     versions: List<VersionEntry> = emptyList(),
     lookupInProgress: Boolean = false,
     onLookup: () -> Unit = {},
@@ -129,6 +138,10 @@ private fun ScreenContent(
 
     var showVersionPicker by remember { mutableStateOf(false) }
 
+    // Android refuses an older version than the installed one, see isDowngrade
+    val isOlderVersion = versionCode.text.toLongOrNull()
+        ?.let { isDowngrade(it, installedVersionCode) } == true
+
     if (showVersionPicker) {
         VersionPickerSheet(
             versions = versions,
@@ -138,7 +151,8 @@ private fun ScreenContent(
                 versionCode = TextFieldValue(text = code, selection = TextRange(code.length))
                 showVersionPicker = false
             },
-            onDismiss = { showVersionPicker = false }
+            onDismiss = { showVersionPicker = false },
+            installedVersionCode = installedVersionCode
         )
     }
 
@@ -199,6 +213,14 @@ private fun ScreenContent(
                     }
                 )
 
+                if (isOlderVersion) {
+                    Text(
+                        text = stringResource(R.string.manual_download_older_version),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
                 Button(
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !state.inProgress(),
@@ -241,7 +263,9 @@ private fun ScreenContent(
 
                 Button(
                     modifier = Modifier.weight(1F),
-                    enabled = !state.inProgress() && versionCode.text.isNotBlank(),
+                    enabled = !state.inProgress() &&
+                        versionCode.text.isNotBlank() &&
+                        !isOlderVersion,
                     onClick = {
                         onRequestInstall(versionCode.text.toLong())
                         focusManager.clearFocus()
