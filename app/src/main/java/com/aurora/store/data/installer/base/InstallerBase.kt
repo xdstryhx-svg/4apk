@@ -61,9 +61,67 @@ abstract class InstallerBase(private val context: Context) : IInstaller {
     var download: Download? = null
         private set
 
+    /**
+     * Installs being prepared, see [preparing]. Also the lock under which a cancel and the
+     * hand-over of a prepared install exclude each other.
+     */
+    private val preparations = mutableListOf<Preparation>()
+
+    /** An install whose files are still being written into its session(s), nothing committed */
+    protected class Preparation(val packageName: String) {
+        /** Set by [cancelInstall], read and written under the lock of [preparations] */
+        var cancelled = false
+    }
+
     override fun install(download: Download) {
         this.download = download
     }
+
+    /**
+     * Runs [prepare], which writes the install of [packageName] into its session(s). Writing the
+     * splits of a large app takes seconds, and a cancel meanwhile cannot take the sessions away
+     * from the thread still writing them. It marks the preparation instead, and [handOver] then
+     * refuses to commit it.
+     */
+    protected fun <T> preparing(packageName: String, prepare: (Preparation) -> T): T {
+        val preparation = Preparation(packageName)
+        synchronized(preparations) { preparations.add(preparation) }
+        try {
+            return prepare(preparation)
+        } finally {
+            synchronized(preparations) { preparations.remove(preparation) }
+        }
+    }
+
+    /**
+     * Hands the prepared install over with [commit], unless the user cancelled it meanwhile;
+     * then the caller discards its sessions, nothing is reported as failed.
+     *
+     * [commit] runs under the lock [cancelInstall] takes, so a cancel comes either before it and
+     * nothing is committed, or after it and finds what it queued, see [cancelHandedOver].
+     * @return whether [commit] ran
+     */
+    protected fun handOver(preparation: Preparation, commit: () -> Unit = {}): Boolean {
+        val handedOver = synchronized(preparations) {
+            if (!preparation.cancelled) commit()
+            !preparation.cancelled
+        }
+        if (!handedOver) {
+            Log.i(TAG, "Install of ${preparation.packageName} cancelled while being prepared")
+            removeFromInstallQueue(preparation.packageName)
+        }
+        return handedOver
+    }
+
+    final override fun cancelInstall(packageName: String) {
+        synchronized(preparations) {
+            preparations.filter { it.packageName == packageName }.forEach { it.cancelled = true }
+            cancelHandedOver(packageName)
+        }
+    }
+
+    /** Ends what was already handed over for [packageName], as far as the installer can */
+    protected open fun cancelHandedOver(packageName: String) {}
 
     override fun clearQueue() {
         AuroraApp.enqueuedInstalls.clear()

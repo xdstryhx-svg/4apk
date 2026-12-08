@@ -152,39 +152,50 @@ class SessionInstaller @Inject constructor(
             commitInstall(sessionSet.first())
         } else {
             Log.i(TAG, "Received session install request for ${download.packageName}")
-            val sessionInfoSet = mutableSetOf<SessionInfo>()
+            preparing(download.packageName) { preparation ->
+                val sessionInfoSet = mutableSetOf<SessionInfo>()
 
-            download.sharedLibs.forEach {
-                // Shared library packages cannot be updated
-                if (!isSharedLibraryInstalled(context, it.packageName, it.versionCode)) {
-                    stageInstall(
-                        download.packageName,
-                        download.versionCode,
-                        it.packageName
-                    )?.let { sessionID ->
-                        sessionInfoSet.add(SessionInfo(sessionID, it.packageName, it.versionCode))
+                download.sharedLibs.forEach {
+                    // Shared library packages cannot be updated
+                    if (!isSharedLibraryInstalled(context, it.packageName, it.versionCode)) {
+                        stageInstall(
+                            download.packageName,
+                            download.versionCode,
+                            it.packageName
+                        )?.let { sessionID ->
+                            sessionInfoSet.add(
+                                SessionInfo(sessionID, it.packageName, it.versionCode)
+                            )
+                        }
+                    }
+                }
+
+                stageInstall(download.packageName, download.versionCode)?.let { sessionID ->
+                    sessionInfoSet.add(
+                        SessionInfo(
+                            sessionID,
+                            download.packageName,
+                            download.versionCode,
+                            download.displayName
+                        )
+                    )
+                }
+
+                // Enqueue and trigger installation, unless cancelled while writing the splits
+                val handedOver = handOver(preparation) {
+                    enqueuedSessions.add(sessionInfoSet)
+                    commitInstall(sessionInfoSet.first())
+                }
+                if (!handedOver) {
+                    sessionInfoSet.forEach {
+                        runCatching { packageInstaller.abandonSession(it.sessionId) }
                     }
                 }
             }
-
-            stageInstall(download.packageName, download.versionCode)?.let { sessionID ->
-                sessionInfoSet.add(
-                    SessionInfo(
-                        sessionID,
-                        download.packageName,
-                        download.versionCode,
-                        download.displayName
-                    )
-                )
-            }
-
-            // Enqueue and trigger installation
-            enqueuedSessions.add(sessionInfoSet)
-            commitInstall(sessionInfoSet.first())
         }
     }
 
-    override fun cancelInstall(packageName: String) {
+    override fun cancelHandedOver(packageName: String) {
         val sessionSet = enqueuedSessions
             .find { set -> set.any { it.packageName == packageName } } ?: return
 
