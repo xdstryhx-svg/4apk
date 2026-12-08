@@ -62,13 +62,27 @@ abstract class InstallerBase(private val context: Context) : IInstaller {
          * than the [status], see [InstallFailure].
          */
         fun getErrorString(context: Context, status: Int, statusMessage: String?): String =
-            when (installFailureOf(statusMessage)) {
+            when (val failure = installFailureOf(statusMessage)) {
                 InstallFailure.Downgrade -> context.getString(
                     R.string.installer_status_failure_downgrade
                 )
 
+                is InstallFailure.OwnedByInstalledApp -> context.getString(
+                    R.string.installer_status_failure_owned_by,
+                    appLabel(context, failure.packageName),
+                    failure.packageName
+                )
+
                 null -> getErrorString(context, status)
             }
+
+        /** The name the installed [packageName] shows under, or the package name */
+        private fun appLabel(context: Context, packageName: String): String = runCatching {
+            val packageManager = context.packageManager
+            packageManager.getApplicationLabel(
+                packageManager.getApplicationInfo(packageName, 0)
+            ).toString()
+        }.getOrDefault(packageName)
     }
 
     var download: Download? = null

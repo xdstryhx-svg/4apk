@@ -16,7 +16,17 @@ sealed interface InstallFailure {
 
     /** The APK is older than the installed version, which Android only allows after uninstalling */
     data object Downgrade : InstallFailure
+
+    /**
+     * Another installed app, [packageName], owns a permission or content provider that the APK
+     * declares too (`INSTALL_FAILED_DUPLICATE_PERMISSION`, `INSTALL_FAILED_CONFLICTING_PROVIDER`),
+     * which Android reports as `STATUS_FAILURE_CONFLICT`. It installs once that app is uninstalled.
+     */
+    data class OwnedByInstalledApp(val packageName: String) : InstallFailure
 }
+
+/** The installed app named in a duplicate permission or conflicting provider message */
+private val OWNER = Regex("""(?:already owned by|is already used by) ([A-Za-z0-9_.]+)""")
 
 /**
  * The failure named in [statusMessage], the installer's detail message or the output of `pm`, or
@@ -25,7 +35,9 @@ sealed interface InstallFailure {
 internal fun installFailureOf(statusMessage: String?): InstallFailure? = when {
     statusMessage == null -> null
     "INSTALL_FAILED_VERSION_DOWNGRADE" in statusMessage -> InstallFailure.Downgrade
-    else -> null
+    else -> OWNER.find(statusMessage)?.let {
+        InstallFailure.OwnedByInstalledApp(it.groupValues[1].trimEnd('.'))
+    }
 }
 
 /**

@@ -233,6 +233,7 @@
     <string name="installer_status_failure_incompatible">"Incompatible app"</string>
     <string name="installer_status_failure_invalid">"Invalid or corrupted APK"</string>
     <string name="installer_status_failure_storage">"Insufficient memory space"</string>
+    <string name="installer_status_failure_owned_by">"The installed app %1$s (%2$s) already declares a permission or content provider of this app. Uninstall %1$s first, then install this app."</string>
     <string name="installer_status_failure_downgrade">"This version is older than the installed one. Android only installs it after the app is uninstalled (its data is lost) or with root."</string>
     <string name="installer_status_success">"Successfully installed"</string>
     <string name="menu_disclaimer">"Disclaimer"</string>

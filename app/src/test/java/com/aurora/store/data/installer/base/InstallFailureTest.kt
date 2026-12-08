@@ -34,6 +34,32 @@ class InstallFailureTest {
     }
 
     @Test
+    fun aPermissionOwnedByAnInstalledAppNamesThatApp() {
+        // Joyn Switzerland next to the installed Joyn Germany, reported as STATUS_FAILURE_CONFLICT
+        val message = "INSTALL_FAILED_DUPLICATE_PERMISSION: Package ch.zappn attempting to " +
+            "redeclare permission de.prosiebensat1digital.seventv.permission.RECEIVE_ADM_MESSAGE " +
+            "already owned by de.prosiebensat1digital.seventv"
+
+        assertThat(installFailureOf(message))
+            .isEqualTo(InstallFailure.OwnedByInstalledApp("de.prosiebensat1digital.seventv"))
+    }
+
+    @Test
+    fun aProviderUsedByAnInstalledAppNamesThatApp() {
+        val message = "INSTALL_FAILED_CONFLICTING_PROVIDER: Scanning Failed.: Can't install " +
+            "because provider name com.example.files (in package com.example.app) is already " +
+            "used by com.example.other"
+
+        assertThat(installFailureOf(message))
+            .isEqualTo(InstallFailure.OwnedByInstalledApp("com.example.other"))
+    }
+
+    @Test
+    fun aConflictThatNamesNoInstalledAppKeepsTheTextOfItsStatus() {
+        assertThat(installFailureOf("INSTALL_FAILED_DUPLICATE_PERMISSION: something else")).isNull()
+    }
+
+    @Test
     fun aVersionOlderThanTheInstalledOneIsADowngrade() {
         assertThat(isDowngrade(versionCode = 5013, installedVersionCode = 5014)).isTrue()
     }
