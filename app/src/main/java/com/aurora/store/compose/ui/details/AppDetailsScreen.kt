@@ -8,6 +8,7 @@ package com.aurora.store.compose.ui.details
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -147,6 +148,21 @@ private class ActionsState(
     val onPrimary: () -> Unit = {},
     val onSecondary: () -> Unit = {}
 )
+
+/**
+ * The label of the primary action while the app is on its way in: the step it is at, as the
+ * update list shows it, since there is nothing to open yet. `null` while nothing is under way.
+ * [isChecking] covers the checks between pressing "Update" and the download being queued.
+ */
+@StringRes
+internal fun busyLabel(state: AppState, isChecking: Boolean): Int? = when (state) {
+    is AppState.Queued -> R.string.status_queued
+    is AppState.Downloading -> R.string.status_downloading
+    is AppState.Verifying -> R.string.status_verifying
+    is AppState.Installing -> R.string.action_installing
+    is AppState.Purchasing -> R.string.action_preparing
+    else -> if (isChecking) R.string.action_preparing else null
+}
 
 @Composable
 fun AppDetailsScreen(
@@ -604,21 +620,15 @@ private fun ScreenContentApp(
         // One row of buttons for every state, only its labels and actions change. Replacing the
         // row, e.g. once an install got queued and again once it downloads, took D-pad focus off
         // the button that was just pressed, mostly to the top of the screen.
-        val isUnderWay = state is AppState.Queued ||
-            state is AppState.Purchasing ||
-            state is AppState.Downloading ||
-            state is AppState.Verifying ||
-            state is AppState.Installing
+        val busy = busyLabel(state, isCheckingUpdate)
         val actions = when {
-            // A check of this app's update, also one the Updates list started, and the download
-            // it starts
-            isCheckingUpdate || isUnderWay -> ActionsState(
-                primary = stringResource(R.string.action_open),
+            busy != null -> ActionsState(
+                primary = stringResource(busy),
                 secondary = stringResource(R.string.action_cancel),
                 isPrimaryEnabled = false,
                 // A download that shows is what Cancel ends, as on the list's rows. Its check is
                 // dropped too: one that still shows would wait for a download that never comes.
-                onSecondary = if (isUnderWay) {
+                onSecondary = if (busyLabel(state, isChecking = false) != null) {
                     {
                         onCancelCheck()
                         onCancelDownload()

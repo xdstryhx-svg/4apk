@@ -90,6 +90,7 @@
     <string name="action_switch_account">Switch account</string>
     <string name="action_installations">"Installations"</string>
     <string name="action_installing">"Installing"</string>
+    <string name="action_preparing">Preparing</string>
     <string name="action_join">"Join"</string>
     <string name="action_later">"Later"</string>
     <string name="action_leave">"Leave"</string>
