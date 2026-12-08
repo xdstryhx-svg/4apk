@@ -54,6 +54,16 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "Google Trust Services LLC"
 SPDX-License-Identifier = "CC0-1.0"
 
+# Public X.509 certificates for the certificate pinning tests: the chains of
+# plexus.techlore.tech (server, crt.sh), the ISRG roots and intermediates from
+# https://letsencrypt.org/certificates/ and a test-only CA. Machine-generated,
+# cannot be annotated.
+[[annotations]]
+path = "app/src/test/resources/certificates/*.pem"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "NONE"
+SPDX-License-Identifier = "CC0-1.0"
+
 [[annotations]]
 path = "gradle/wrapper/**"
 precedence = "aggregate"
