@@ -47,6 +47,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -133,9 +134,14 @@ class UpdateHelper @Inject constructor(
         list.filter { it.isIgnoredBy(byPkg) }
     }.stateIn(AuroraApp.scope, SharingStarted.WhileSubscribed(), emptyList())
 
-    val isCheckingUpdates = WorkManager.getInstance(context)
-        .getWorkInfosForUniqueWorkFlow(EXPEDITED_UPDATE_WORKER)
-        .map { list -> list.any { it.state == WorkInfo.State.RUNNING } }
+    /** The states of the expedited and the periodic checks for updates */
+    private val checkStates = combine(
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(EXPEDITED_UPDATE_WORKER),
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(UPDATE_WORKER)
+    ) { expedited, periodic -> (expedited + periodic).map { it.state } }
+
+    val isCheckingUpdates = checkStates
+        .map { states -> states.any { it == WorkInfo.State.RUNNING } }
         .stateIn(AuroraApp.scope, SharingStarted.WhileSubscribed(), false)
 
     /**
@@ -177,6 +183,18 @@ class UpdateHelper @Inject constructor(
         AuroraApp.events.busEvent.onEach {
             if (it is BusEvent.Blacklisted) deleteUpdate(it.packageName)
         }.launchIn(AuroraApp.scope)
+    }
+
+    /**
+     * Checks for updates now, unless a check is running already, which then just keeps running,
+     * see [shouldStartUpdateCheck]. Runs whenever the Updates screen is opened and on a refresh.
+     */
+    suspend fun checkUpdatesUnlessRunning() {
+        if (shouldStartUpdateCheck(checkStates.first())) {
+            checkUpdatesNow()
+        } else {
+            Log.i(TAG, "Checking for updates already")
+        }
     }
 
     /**
@@ -328,3 +346,11 @@ internal suspend fun settleUpdateOnInstall(
     val newest = newestOf(update)
     if (newest.versionCode > installedVersionCode) replace(newest) else delete(packageName)
 }
+
+/**
+ * Whether a check for updates starts, given the [states] of the expedited and the periodic
+ * checks: not while one of them runs, so there are never two at once. A check waiting to retry
+ * after a failure is replaced by the new one.
+ */
+internal fun shouldStartUpdateCheck(states: List<WorkInfo.State>): Boolean =
+    states.none { it == WorkInfo.State.RUNNING }

@@ -81,8 +81,9 @@ class UpdatesViewModel @Inject constructor(
         if (Preferences.getLong(context, PREFERENCE_UPDATES_LAST_CHECKED) == 0L) fetchUpdates()
     }
 
+    /** Checks for updates, unless a check is running already */
     fun fetchUpdates() {
-        updateHelper.checkUpdatesNow()
+        viewModelScope.launch { updateHelper.checkUpdatesUnlessRunning() }
     }
 
     fun unignore(packageName: String) {

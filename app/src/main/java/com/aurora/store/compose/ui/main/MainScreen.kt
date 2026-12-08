@@ -46,6 +46,7 @@ import com.aurora.store.compose.composable.TopAppBar
 import com.aurora.store.compose.composable.TrackerUpdateWarningDialog
 import com.aurora.store.compose.composition.LocalNetworkStatus
 import com.aurora.store.compose.navigation.Destination
+import com.aurora.store.compose.navigation.LaunchedOnOpening
 import com.aurora.store.compose.ui.apps.AppsGamesScreen
 import com.aurora.store.compose.ui.commons.MoreSheet
 import com.aurora.store.compose.ui.commons.NetworkScreen
@@ -112,6 +113,11 @@ fun MainScreen(
     val checkingPackages by checks.checking.collectAsStateWithLifecycle()
     // Updates held back because they add trackers, confirmed one at a time
     val heldUpdates by checks.held.collectAsStateWithLifecycle()
+
+    // Opening Updates checks for updates, unless a check is running already. Coming back to it
+    // from a screen opened on top, e.g. app details, is no opening (see LaunchedOnOpening).
+    val showsUpdates = MainTab.entries[pagerState.currentPage] == MainTab.UPDATES
+    LaunchedOnOpening(isOpen = showsUpdates) { updatesViewModel.fetchUpdates() }
 
     LaunchedEffect(Unit) {
         updatesViewModel.storageWarning.collect { storageWarning = it }
