@@ -19,10 +19,14 @@ import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_LAST_CHECKED
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -30,6 +34,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @HiltViewModel
 class UpdatesViewModel @Inject constructor(
@@ -60,26 +65,16 @@ class UpdatesViewModel @Inject constructor(
 
     val fetchingUpdates = updateHelper.isCheckingUpdates
 
-    private val _installing = MutableStateFlow<Set<String>>(emptySet())
-    val installing = _installing.asStateFlow()
+    val installing = installingPackages(
+        events = AuroraApp.events.installerEvent,
+        updates = updateHelper.updates,
+        scope = viewModelScope
+    )
 
     /** The tracker checks before updates are downloaded, shared with app details */
     val checks get() = updateStarter.checks
 
     init {
-        AuroraApp.events.installerEvent.onEach { event ->
-            _installing.update {
-                when (event) {
-                    is InstallerEvent.Installing -> it + event.packageName
-                    is InstallerEvent.PendingUserAction,
-                    is InstallerEvent.Installed,
-                    is InstallerEvent.Failed -> it - event.packageName
-
-                    else -> it
-                }
-            }
-        }.launchIn(viewModelScope)
-
         // An empty list only means "no updates" once a check has actually run
         if (Preferences.getLong(context, PREFERENCE_UPDATES_LAST_CHECKED) == 0L) fetchUpdates()
     }
@@ -112,3 +107,40 @@ class UpdatesViewModel @Inject constructor(
         downloadHelper.installAllPending(packageNames)
     }
 }
+
+/**
+ * The packages whose update is being installed, after the installer's [events]. An installed
+ * update leaves the [updates] list a moment later, once it is gone from the database. Until then
+ * it keeps showing as installing, at most for [leavesListTimeoutMillis]; before, its stored
+ * status showed for that moment: "Waiting for confirmation" with an "Install" button.
+ */
+internal fun installingPackages(
+    events: Flow<InstallerEvent>,
+    updates: Flow<List<Update>?>,
+    scope: CoroutineScope,
+    leavesListTimeoutMillis: Long = LEAVES_LIST_TIMEOUT_MILLIS
+): StateFlow<Set<String>> {
+    val installing = MutableStateFlow<Set<String>>(emptySet())
+    events.onEach { event ->
+        when (event) {
+            is InstallerEvent.Installing -> installing.update { it + event.packageName }
+
+            is InstallerEvent.PendingUserAction,
+            is InstallerEvent.Failed -> installing.update { it - event.packageName }
+
+            is InstallerEvent.Installed -> scope.launch {
+                withTimeoutOrNull(leavesListTimeoutMillis) {
+                    updates.first { list ->
+                        list.orEmpty().none { it.packageName == event.packageName }
+                    }
+                }
+                installing.update { it - event.packageName }
+            }
+
+            else -> {}
+        }
+    }.launchIn(scope)
+    return installing.asStateFlow()
+}
+
+private const val LEAVES_LIST_TIMEOUT_MILLIS = 5_000L
