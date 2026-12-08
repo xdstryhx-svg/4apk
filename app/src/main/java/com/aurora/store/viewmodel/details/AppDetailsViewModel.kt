@@ -507,34 +507,12 @@ class AppDetailsViewModel @Inject constructor(
         }.launchIn(viewModelScope)
     }
 
-    // COMPLETED is bridged to Installing so the UI doesn't briefly fall back to the
-    // install action between download finishing and the installer's first event.
-    // A stale COMPLETED row after install actually finished is handled by the
-    // isInstalled check.
-    private fun stateFromDownload(download: Download): AppState = when (download.status) {
-        DownloadStatus.DOWNLOADING -> AppState.Downloading(
-            download.progress.toFloat(),
-            download.speed,
-            download.timeRemaining
-        )
-
-        DownloadStatus.QUEUED -> AppState.Queued
-
-        DownloadStatus.PURCHASING -> AppState.Purchasing
-
-        DownloadStatus.VERIFYING -> AppState.Verifying
-
-        // Saved files are done once downloaded, nothing installs
-        DownloadStatus.COMPLETED -> if (isInstalled || !download.installsWhenDownloaded) {
-            defaultAppState
-        } else {
-            AppState.Installing(0F)
-        }
-
-        DownloadStatus.INSTALLING -> if (isInstalled) defaultAppState else AppState.Installing(0F)
-
-        else -> defaultAppState
-    }
+    private fun stateFromDownload(download: Download): AppState = downloadState(
+        download = download,
+        installedVersionCode = PackageUtil.getInstalledVersionCode(context, download.packageName)
+            .takeIf { isInstalled },
+        default = { defaultAppState }
+    )
 
     private fun fetchFeaturedReviews(packageName: String) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -655,5 +633,50 @@ class AppDetailsViewModel @Inject constructor(
 
     private companion object {
         val categoryCache = ConcurrentHashMap<ContentType, List<Category>>()
+    }
+}
+
+/**
+ * The state the details page shows for its app's [download]. A download that is done or being
+ * installed shows as installing until the installed version, [installedVersionCode] (null when
+ * not installed), reaches the download's. Before, an update showed the idle "Uninstall" and
+ * "Update" between the download's end and the installer's first progress, because its older
+ * version counted as installed. A version already installed, e.g. a row whose result never
+ * arrived, or files only saved show the [default] state.
+ */
+internal fun downloadState(
+    download: Download,
+    installedVersionCode: Long?,
+    default: () -> AppState
+): AppState {
+    val isInstalledAtVersion = installedVersionCode != null &&
+        installedVersionCode >= download.versionCode
+    return when (download.status) {
+        DownloadStatus.DOWNLOADING -> AppState.Downloading(
+            download.progress.toFloat(),
+            download.speed,
+            download.timeRemaining
+        )
+
+        DownloadStatus.QUEUED -> AppState.Queued
+
+        DownloadStatus.PURCHASING -> AppState.Purchasing
+
+        DownloadStatus.VERIFYING -> AppState.Verifying
+
+        // Saved files are done once downloaded, nothing installs
+        DownloadStatus.COMPLETED -> if (isInstalledAtVersion || !download.installsWhenDownloaded) {
+            default()
+        } else {
+            AppState.Installing(0F)
+        }
+
+        DownloadStatus.INSTALLING -> if (isInstalledAtVersion) {
+            default()
+        } else {
+            AppState.Installing(0F)
+        }
+
+        else -> default()
     }
 }
