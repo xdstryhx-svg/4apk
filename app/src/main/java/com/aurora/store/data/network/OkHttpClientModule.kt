@@ -94,14 +94,22 @@ object OkHttpClientModule {
         val googleRootCerts = getGoogleRootCertHashes(context).map { "sha256/$it" }
             .toTypedArray()
 
-        return CertificatePinner.Builder()
+        return certificatePinner(*googleRootCerts)
+    }
+
+    /**
+     * Pins for every host the app talks to. Only the Google root pins come from the bundled
+     * [R.raw.google_roots_ca], which needs a [Context] to read, so they are passed in; this keeps
+     * the rest of the pins testable on the JVM.
+     */
+    internal fun certificatePinner(vararg googleRootCerts: String): CertificatePinner =
+        CertificatePinner.Builder()
             .add("**.googleapis.com", *googleRootCerts)
             .add("**.google.com", *googleRootCerts)
             .add("**.auroraoss.com", "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=")
             .add("gitlab.com", "sha256/x4QzPSC810K5/cMjb05Qm4k3Bw5zBn4lTdO/nEW/Td4=")
             .add("plexus.techlore.tech", "sha256/C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=")
             .build()
-    }
 
     @Provides
     @Singleton
