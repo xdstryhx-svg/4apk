@@ -83,7 +83,12 @@ class UpdateChecksTest {
         downloads = downloads,
         newTrackers = newTrackers,
         hasSpaceForAll = { true },
-        enqueueChecked = { update -> enqueued.update { it + update.packageName } },
+        reserveQueue = { updates ->
+            updates.withIndex().associate { (index, update) ->
+                update.packageName to index.toLong()
+            }
+        },
+        enqueueChecked = { update, _ -> enqueued.update { it + update.packageName } },
         download = { update -> downloaded.update { it + update.packageName } }
     )
 

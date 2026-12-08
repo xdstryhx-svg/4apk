@@ -34,7 +34,8 @@ class UpdateChecks(
     downloads: Flow<List<Download>>,
     private val newTrackers: suspend (Update) -> List<ExodusTracker>,
     private val hasSpaceForAll: suspend (List<Update>) -> Boolean,
-    private val enqueueChecked: suspend (Update) -> Unit,
+    private val reserveQueue: (List<Update>) -> Map<String, Long>,
+    private val enqueueChecked: suspend (Update, Long?) -> Unit,
     private val download: (Update) -> Unit
 ) {
     private val jobs = mutableMapOf<String, Job>()
@@ -77,12 +78,15 @@ class UpdateChecks(
      * [checkTrackersOneByOne]. The storage permission is asked for by the caller.
      */
     fun updateAll(updates: List<Update>) {
+        // Places for the whole list now, so a download enqueued while the checks run queues up
+        // behind the list
+        val queuePositions = reserveQueue(updates)
         jobs.putAll(
             scope.checkTrackersOneByOne(
                 updates = updates,
                 hasSpace = { hasSpaceForAll(updates) },
                 newTrackers = newTrackers,
-                onClean = enqueueChecked,
+                onClean = { enqueueChecked(it, queuePositions[it.packageName]) },
                 onNewTrackers = ::hold
             )
         )

@@ -104,6 +104,16 @@ class DownloadHelper @Inject constructor(
      * a failed row instead of silently offering the action again. Cleared once the package is
      * queued again or installed.
      */
+    private val queue = DownloadQueue()
+    private val queuePositions = QueuePositions()
+
+    /**
+     * Reserves [count] consecutive places at the end of the download queue, for a list whose
+     * downloads must run in its order however late each one is enqueued, see [enqueueUpdate].
+     * @return the first place
+     */
+    fun reserveQueuePositions(count: Int): Long = queuePositions.reserve(count)
+
     private val _failures = MutableStateFlow<Map<String, String>>(emptyMap())
     val failures = _failures.asStateFlow()
 
@@ -269,15 +279,10 @@ class DownloadHelper @Inject constructor(
         downloadDao.downloads().onEach { list ->
             try {
                 // Serialize downloads: only start the next queued item once nothing else is
-                // actively purchasing/downloading/verifying. Previously this only checked for
-                // DOWNLOADING, so a worker in PURCHASING/VERIFYING didn't count and a second
-                // download could start concurrently and clobber the shared notification.
-                if (list.none { it.status in DownloadStatus.processing }) {
-                    list.find { it.status == DownloadStatus.QUEUED }
-                        ?.let { queuedDownload ->
-                            Log.i(TAG, "Enqueued download worker for ${queuedDownload.packageName}")
-                            trigger(queuedDownload)
-                        }
+                // actively purchasing/downloading/verifying, in the order they were enqueued
+                queue.next(list)?.let { queuedDownload ->
+                    Log.i(TAG, "Enqueued download worker for ${queuedDownload.packageName}")
+                    trigger(queuedDownload)
                 }
             } catch (exception: Exception) {
                 Log.e(TAG, "Failed to enqueue download worker", exception)
@@ -305,9 +310,11 @@ class DownloadHelper @Inject constructor(
     /**
      * Enqueues an update for download & install
      * @param update [Update] to download
+     * @param queuePosition Its place in the queue, reserved with [reserveQueuePositions], or
+     *   null for the end of the queue
      */
-    suspend fun enqueueUpdate(update: Update) {
-        enqueue(Download.fromUpdate(update))
+    suspend fun enqueueUpdate(update: Update, queuePosition: Long? = null) {
+        enqueue(Download.fromUpdate(update), queuePosition)
     }
 
     /**
@@ -340,7 +347,7 @@ class DownloadHelper @Inject constructor(
      * A genuinely newer version, or a previously failed/cancelled download whose files are
      * gone, falls through and is (re)enqueued.
      */
-    private suspend fun enqueue(download: Download) {
+    private suspend fun enqueue(download: Download, queuePosition: Long? = null) {
         clearFailure(download.packageName)
         val existing = getDownload(download.packageName)
         if (existing != null && existing.versionCode == download.versionCode) {
@@ -359,7 +366,9 @@ class DownloadHelper @Inject constructor(
                 return
             }
         }
-        downloadDao.insert(download)
+        downloadDao.insert(
+            download.copy(queuePosition = queuePosition ?: queuePositions.reserve(1))
+        )
     }
 
     suspend fun installPending(packageName: String): Boolean {
@@ -430,7 +439,8 @@ class DownloadHelper @Inject constructor(
         }
         Log.i(TAG, "Retrying download for $packageName")
         clearFailure(packageName)
-        downloadDao.updateStatus(packageName, DownloadStatus.QUEUED)
+        // Enqueued again, so it queues up behind the downloads enqueued meanwhile
+        downloadDao.requeue(packageName, queuePositions.reserve(1))
     }
 
     /**

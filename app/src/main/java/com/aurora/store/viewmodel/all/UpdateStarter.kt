@@ -54,6 +54,7 @@ class UpdateStarter @Inject constructor(
         downloads = downloadHelper.downloadsList,
         newTrackers = ::newTrackers,
         hasSpaceForAll = ::hasSpaceFor,
+        reserveQueue = ::reserveQueue,
         enqueueChecked = ::enqueueChecked,
         download = ::download
     )
@@ -70,7 +71,9 @@ class UpdateStarter @Inject constructor(
     /** Downloads [updates] in their order, if there is space for all of them */
     fun downloadAll(updates: List<Update>) {
         scope.launch {
-            if (hasSpaceFor(updates)) updates.forEach { downloadHelper.enqueueUpdate(it) }
+            if (!hasSpaceFor(updates)) return@launch
+            val positions = reserveQueue(updates)
+            updates.forEach { downloadHelper.enqueueUpdate(it, positions[it.packageName]) }
         }
     }
 
@@ -83,11 +86,24 @@ class UpdateStarter @Inject constructor(
         }
 
     /**
-     * Enqueues an update of "Update all" whose storage [hasSpaceFor] already checked. Returns
-     * once it is in the queue, so the update below is not enqueued before it.
+     * Reserves the places of [updates] in the download queue, in their order, so "Update all"
+     * downloads them from the top of the list down, however late each one is enqueued.
+     * @return each update's place by package name
      */
-    private suspend fun enqueueChecked(update: Update) {
-        downloadHelper.enqueueUpdate(update)
+    private fun reserveQueue(updates: List<Update>): Map<String, Long> {
+        val first = downloadHelper.reserveQueuePositions(updates.size)
+        return updates.withIndex().associate { (index, update) ->
+            update.packageName to first + index
+        }
+    }
+
+    /**
+     * Enqueues an update of "Update all" whose storage [hasSpaceFor] already checked, at the
+     * [queuePosition] reserved with [reserveQueue]. Returns once it is in the queue, so the
+     * update below is not enqueued before it.
+     */
+    private suspend fun enqueueChecked(update: Update, queuePosition: Long?) {
+        downloadHelper.enqueueUpdate(update, queuePosition)
     }
 
     private suspend fun hasSpaceFor(updates: List<Update>): Boolean {
