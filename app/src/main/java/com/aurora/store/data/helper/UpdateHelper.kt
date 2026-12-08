@@ -123,7 +123,7 @@ class UpdateHelper @Inject constructor(
 
     /**
      * Updates that the user has chosen to ignore (all-future or version-specific) and
-     * which currently have a row in the `update` table. Used to render the "Ignored"
+     * which currently have a row in the `update` table. Used to render the "Excluded"
      * footer section on the Updates screen.
      */
     val ignoredUpdates = combine(

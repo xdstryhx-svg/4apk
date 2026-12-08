@@ -145,7 +145,7 @@ class UpdateWorker @AssistedInject constructor(
 
         try {
             // Ignored updates are still written to the database so the Updates screen can
-            // list them under "Ignored"; they are dropped here so they reach neither the
+            // list them under "Excluded"; they are dropped here so they reach neither the
             // notification nor the auto-install below.
             val ignoreRules = ignoredUpdateDao.ignoredUpdates().first().associateBy {
                 it.packageName

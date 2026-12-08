@@ -428,11 +428,11 @@
     <string name="updates_approval_header">Updates requiring approval</string>
     <string name="updates_approval_desc">Installed from another source, or can\'t be updated in the background.</string>
     <string name="updates_app_details">Details</string>
-    <string name="updates_ignored_header">Ignored</string>
-    <string name="updates_ignored_desc">These updates are hidden until you unignore them</string>
-    <string name="action_ignore_all">Ignore all updates</string>
+    <string name="updates_ignored_header">Excluded</string>
+    <string name="updates_ignored_desc">Left out of notifications, automatic updates and Update all until you include them again</string>
+    <string name="action_ignore_all">Exclude all updates</string>
     <string name="action_ignore_version">Skip version <xliff:g id="version_name">%1$s</xliff:g></string>
-    <string name="action_unignore">Unignore</string>
+    <string name="action_unignore">Include</string>
     <string name="error">An error occurred!</string>
     <string name="menu">Menu</string>
     <string name="expand">Expand</string>
