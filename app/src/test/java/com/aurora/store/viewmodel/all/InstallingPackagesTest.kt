@@ -44,10 +44,17 @@ class InstallingPackagesTest {
 
     private fun test(
         leavesListTimeoutMillis: Long = 5_000,
+        installedVersionCode: Long = 2,
         block: suspend (installing: StateFlow<Set<String>>) -> Unit
     ) = runBlocking {
         val scope = CoroutineScope(coroutineContext + Job())
-        val installing = installingPackages(events, updates, scope, leavesListTimeoutMillis)
+        val installing = installingPackages(
+            events,
+            updates,
+            scope,
+            leavesListTimeoutMillis,
+            installedVersionCode = { installedVersionCode }
+        )
         events.subscriptionCount.first { it > 0 }
         try {
             block(installing)
@@ -84,6 +91,19 @@ class InstallingPackagesTest {
         events.emit(InstallerEvent.Installed(PACKAGE))
 
         installing.awaitThat { PACKAGE !in it }
+    }
+
+    @Test
+    fun installedOlderVersionThanTheListedUpdateStopsInstallingAtOnce() = test(
+        installedVersionCode = 1
+    ) { installing ->
+        events.emit(InstallerEvent.Installing(PACKAGE))
+        installing.awaitThat { PACKAGE in it }
+
+        // A version picked by the user, older than the listed update: the row stays listed
+        events.emit(InstallerEvent.Installed(PACKAGE))
+
+        withTimeout(SETTLE_MILLIS * 2) { installing.first { PACKAGE !in it } }
     }
 
     @Test

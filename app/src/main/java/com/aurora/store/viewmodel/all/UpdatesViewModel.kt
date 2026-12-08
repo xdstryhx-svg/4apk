@@ -14,6 +14,7 @@ import com.aurora.store.data.helper.DownloadHelper
 import com.aurora.store.data.helper.UpdateHelper
 import com.aurora.store.data.room.update.Update
 import com.aurora.store.util.ManifestUtil
+import com.aurora.store.util.PackageUtil
 import com.aurora.store.util.Preferences
 import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_LAST_CHECKED
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -68,7 +69,8 @@ class UpdatesViewModel @Inject constructor(
     val installing = installingPackages(
         events = AuroraApp.events.installerEvent,
         updates = updateHelper.updates,
-        scope = viewModelScope
+        scope = viewModelScope,
+        installedVersionCode = { PackageUtil.getInstalledVersionCode(context, it) }
     )
 
     /** The tracker checks before updates are downloaded, shared with app details */
@@ -112,13 +114,15 @@ class UpdatesViewModel @Inject constructor(
  * The packages whose update is being installed, after the installer's [events]. An installed
  * update leaves the [updates] list a moment later, once it is gone from the database. Until then
  * it keeps showing as installing, at most for [leavesListTimeoutMillis]; before, its stored
- * status showed for that moment: "Waiting for confirmation" with an "Install" button.
+ * status showed for that moment: "Waiting for confirmation" with an "Install" button. An installed
+ * version older than the listed one, see [installedVersionCode], keeps the row and ends at once.
  */
 internal fun installingPackages(
     events: Flow<InstallerEvent>,
     updates: Flow<List<Update>?>,
     scope: CoroutineScope,
-    leavesListTimeoutMillis: Long = LEAVES_LIST_TIMEOUT_MILLIS
+    leavesListTimeoutMillis: Long = LEAVES_LIST_TIMEOUT_MILLIS,
+    installedVersionCode: (String) -> Long
 ): StateFlow<Set<String>> {
     val installing = MutableStateFlow<Set<String>>(emptySet())
     events.onEach { event ->
@@ -131,7 +135,10 @@ internal fun installingPackages(
             is InstallerEvent.Installed -> scope.launch {
                 withTimeoutOrNull(leavesListTimeoutMillis) {
                     updates.first { list ->
-                        list.orEmpty().none { it.packageName == event.packageName }
+                        val listed = list.orEmpty().find { it.packageName == event.packageName }
+                        // A version older than the listed update keeps the row, as an update
+                        listed == null ||
+                            listed.versionCode > installedVersionCode(event.packageName)
                     }
                 }
                 installing.update { it - event.packageName }

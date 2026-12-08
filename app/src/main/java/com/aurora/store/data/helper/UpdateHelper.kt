@@ -28,6 +28,7 @@ import com.aurora.store.data.model.BuildType
 import com.aurora.store.data.model.UpdateMode
 import com.aurora.store.data.room.update.IgnoredUpdate
 import com.aurora.store.data.room.update.IgnoredUpdateDao
+import com.aurora.store.data.room.update.Update
 import com.aurora.store.data.room.update.UpdateDao
 import com.aurora.store.data.room.update.isIgnoredBy
 import com.aurora.store.data.work.UpdateWorker
@@ -37,6 +38,7 @@ import com.aurora.store.util.Preferences.PREFERENCES_UPDATES_RESTRICTIONS_BATTER
 import com.aurora.store.util.Preferences.PREFERENCES_UPDATES_RESTRICTIONS_IDLE
 import com.aurora.store.util.Preferences.PREFERENCES_UPDATES_RESTRICTIONS_METERED
 import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_CHECK_INTERVAL
+import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.UUID
 import java.util.concurrent.TimeUnit.HOURS
@@ -58,6 +60,8 @@ import kotlinx.coroutines.launch
 class UpdateHelper @Inject constructor(
     private val updateDao: UpdateDao,
     private val ignoredUpdateDao: IgnoredUpdateDao,
+    // Lazy: Play is only asked once an install finished, never while the app starts
+    private val updateDetails: Lazy<UpdateDetails>,
     @ApplicationContext private val context: Context
 ) {
 
@@ -149,7 +153,21 @@ class UpdateHelper @Inject constructor(
         AuroraApp.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             AuroraApp.events.installerEvent.collect {
                 when (it) {
-                    is InstallerEvent.Installed -> deleteUpdate(it.packageName)
+                    // Asking Play takes a moment; the next install event must not wait for it
+                    is InstallerEvent.Installed -> AuroraApp.scope.launch {
+                        settleUpdateOnInstall(
+                            packageName = it.packageName,
+                            installedVersionCode = PackageUtil.getInstalledVersionCode(
+                                context,
+                                it.packageName
+                            ),
+                            updateOf = { packageName -> updateDao.getUpdate(packageName) },
+                            newestOf = { update -> updateDetails.get().lookUpNewest(update) },
+                            replace = { update -> updateDao.insertAll(listOf(update)) },
+                            delete = { packageName -> deleteUpdate(packageName) }
+                        )
+                    }
+
                     is InstallerEvent.Uninstalled -> deleteUpdate(it.packageName)
                     else -> {}
                 }
@@ -285,4 +303,28 @@ class UpdateHelper @Inject constructor(
             }
         }
     }
+}
+
+/**
+ * Settles the update row of [packageName] once a version of it got installed. A version older than
+ * the listed update, e.g. one the user picked by its version code, keeps the row, so the newer
+ * version stays offered without another check for updates.
+ *
+ * Reaching the row's version drops the row only if Play has nothing newer by now ([newestOf]),
+ * otherwise the newer version takes the row's place. The row may be older than the versions the
+ * version picker lists: installing one of those dropped the row, and the app came back with its
+ * newest version only at the next check for updates.
+ */
+internal suspend fun settleUpdateOnInstall(
+    packageName: String,
+    installedVersionCode: Long,
+    updateOf: suspend (String) -> Update?,
+    newestOf: suspend (Update) -> Update,
+    replace: suspend (Update) -> Unit,
+    delete: suspend (String) -> Unit
+) {
+    val update = updateOf(packageName) ?: return
+    if (installedVersionCode < update.versionCode) return
+    val newest = newestOf(update)
+    if (newest.versionCode > installedVersionCode) replace(newest) else delete(packageName)
 }
