@@ -23,6 +23,7 @@ import com.aurora.gplayapi.model.App
 import com.aurora.store.BuildConfig
 import com.aurora.store.data.ExodusRepository
 import com.aurora.store.data.helper.DownloadHelper
+import com.aurora.store.data.helper.Offer
 import com.aurora.store.data.helper.UpdateDetails
 import com.aurora.store.data.helper.UpdateHelper
 import com.aurora.store.data.installer.AppInstaller
@@ -275,10 +276,10 @@ class UpdateWorker @AssistedInject constructor(
                 emptySet()
             }
 
-            val apps = updateDetails.details(filteredPackages)
-            val updates = apps
-                .filter { it.displayName.isNotEmpty() }
-                .filter { PackageUtil.isUpdatable(context, it.packageName, it.versionCode) }
+            val offers = updateDetails.details(filteredPackages, keep = pristineSystemPackages)
+            val updates = offers
+                .filter { it.app.displayName.isNotEmpty() }
+                .filter { PackageUtil.isUpdatable(context, it.app.packageName, it.app.versionCode) }
                 .toMutableList()
 
             // Aurora Store's own update comes from the feed, not Play. When one is
@@ -289,7 +290,7 @@ class UpdateWorker @AssistedInject constructor(
             // after we've already updated to it.
             val selfUpdate = if (canSelfUpdate) getSelfUpdate() else null
             if (selfUpdate != null) {
-                updates.add(selfUpdate)
+                updates.add(Offer(selfUpdate))
             } else {
                 updateDao.delete(context.packageName)
             }
@@ -297,8 +298,9 @@ class UpdateWorker @AssistedInject constructor(
             return@withContext updates.map {
                 Update.fromApp(
                     context,
-                    it,
-                    isIncompatible = it.packageName in pristineSystemPackages
+                    it.app,
+                    isIncompatible = it.app.packageName in pristineSystemPackages,
+                    asPhone = it.asPhone
                 )
             }.sortedBy { it.displayName.lowercase(Locale.getDefault()) }
         }

@@ -38,6 +38,7 @@ import com.aurora.store.R
 import com.aurora.store.data.AccountRepository
 import com.aurora.store.data.event.InstallerEvent
 import com.aurora.store.data.helper.DownloadHelper
+import com.aurora.store.data.helper.PhoneBuilds
 import com.aurora.store.data.installer.AppInstaller
 import com.aurora.store.data.model.Algorithm
 import com.aurora.store.data.model.DownloadInfo
@@ -98,6 +99,7 @@ class DownloadWorker @AssistedInject constructor(
     private val httpEngine: HttpEngine,
     private val playClient: PlayClient,
     @NoAuth private val noAuthPlayClient: PlayClient,
+    private val phoneBuilds: PhoneBuilds,
     private val accountRepository: AccountRepository,
     @Assisted private val context: Context,
     @Assisted workerParams: WorkerParameters
@@ -172,7 +174,7 @@ class DownloadWorker @AssistedInject constructor(
         // Fetch required data for download
         try {
             download = downloadDao.getDownload(inputData.getString(DownloadHelper.PACKAGE_NAME)!!)
-            deliveryClient = playClientFor(download.packageName)
+            deliveryClient = playClientFor(download)
         } catch (exception: Exception) {
             return onFailure(exception)
         }
@@ -522,6 +524,11 @@ class DownloadWorker @AssistedInject constructor(
     /**
      * The client this download resolves its files through.
      *
+     * An update Play offers only to a phone ([Download.asPhone]) is resolved as that phone, with
+     * [PhoneBuilds.client]: asked as this device, Play refuses its delivery whatever the account.
+     * Once the user has signed in with their own Google account, it goes the usual way and fails
+     * there, so that account is never asked as another device.
+     *
      * An app bound to a specific account gets a client pinned to that account's session:
      * Aurora records the account an app was installed with ([AccountRepository.bindApp]), and
      * a paid app bought on a second account has to be resolved as that account. Propagates a
@@ -539,8 +546,9 @@ class DownloadWorker @AssistedInject constructor(
      * account-less delivery endpoint is gplayapi's call, made per request from the session's
      * own type.
      */
-    private suspend fun playClientFor(packageName: String): PlayClient {
-        val boundAccountId = accountRepository.boundAccountId(packageName)
+    private suspend fun playClientFor(download: Download): PlayClient {
+        if (download.asPhone && phoneBuilds.isAllowed) return phoneBuilds.client
+        val boundAccountId = accountRepository.boundAccountId(download.packageName)
             ?: return noAuthPlayClient
         val session = authProvider.sessionFor(boundAccountId)
         return PlayClient(httpEngine, PlaySessions { session }, AndroidLogger)

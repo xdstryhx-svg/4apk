@@ -65,7 +65,12 @@ data class Update(
 ) : Parcelable {
 
     companion object {
-        fun fromApp(context: Context, app: App, isIncompatible: Boolean = false): Update {
+        fun fromApp(
+            context: Context,
+            app: App,
+            isIncompatible: Boolean = false,
+            asPhone: Boolean = false
+        ): Update {
             val certificateHashes = CertUtil.getEncodedCertificateHashes(context, app.packageName)
             return Update(
                 app.packageName,
@@ -90,7 +95,8 @@ data class Update(
                     certificateHashes.isNotEmpty()
                 ) + estimateLibrariesSize(context, app.dependencies.dependentLibraries),
                 PackageUtil.getNewPermissions(context, app.packageName, app.permissions),
-                app.restriction.value
+                app.restriction.value,
+                asPhone
             )
         }
 

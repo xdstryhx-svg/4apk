@@ -32,29 +32,38 @@ class UpdateDetails @Inject constructor(
     private val authProvider: AuthProvider,
     private val playClient: PlayClient,
     @NoAuth private val noAuthPlayClient: PlayClient,
+    private val phoneBuilds: PhoneBuilds,
     private val updateDao: UpdateDao
 ) {
 
     /**
      * Details of [packageNames], each sent with its installed copy so Play prices its update as a
-     * patch. A dispensed account answers for its own country: see [detailsAccountlessFirst].
+     * patch. A dispensed account answers for its own country: see [detailsAccountlessFirst]. An
+     * app Play does not deliver to this device comes as the phone build or not at all, except
+     * those in [keep]: see [withPhoneBuilds].
      */
-    suspend fun details(packageNames: List<String>): List<App> = withContext(Dispatchers.IO) {
-        val installed = installedApps(packageNames)
-        fun detailsWith(client: PlayClient): suspend (List<String>) -> List<App> = { names ->
-            client.apps.details(names, installed = installed.filter { it.packageName in names })
-        }
-        val usesDispensedAccount = authProvider.isAnonymous && authProvider.authData != null
-        if (usesDispensedAccount) {
-            detailsAccountlessFirst(
-                packageNames = packageNames,
-                accountless = detailsWith(noAuthPlayClient),
-                withAccount = detailsWith(playClient)
+    suspend fun details(packageNames: List<String>, keep: Set<String> = emptySet()): List<Offer> =
+        withContext(Dispatchers.IO) {
+            val installed = installedApps(packageNames)
+            fun detailsWith(client: PlayClient): suspend (List<String>) -> List<App> = { names ->
+                client.apps.details(names, installed = installed.filter { it.packageName in names })
+            }
+            val usesDispensedAccount = authProvider.isAnonymous && authProvider.authData != null
+            val apps = if (usesDispensedAccount) {
+                detailsAccountlessFirst(
+                    packageNames = packageNames,
+                    accountless = detailsWith(noAuthPlayClient),
+                    withAccount = detailsWith(playClient)
+                )
+            } else {
+                detailsWith(playClient)(packageNames)
+            }
+            withPhoneBuilds(
+                apps = apps,
+                asPhone = detailsWith(phoneBuilds.client).takeIf { phoneBuilds.isAllowed },
+                keep = keep
             )
-        } else {
-            detailsWith(playClient)(packageNames)
         }
-    }
 
     /**
      * The update to download for [update]: a version Play offers by now that is newer than the
@@ -76,12 +85,20 @@ class UpdateDetails @Inject constructor(
      */
     suspend fun lookUpNewest(update: Update): Update {
         if (update.isSelfUpdate(context)) return update
+        var offer: Offer? = null
         return newestUpdate(
             update = update,
-            newest = { packageName -> details(listOf(packageName)).firstOrNull() },
+            newest = { packageName ->
+                details(listOf(packageName)).firstOrNull().also { offer = it }?.app
+            },
             toUpdate = { app ->
                 withContext(Dispatchers.IO) {
-                    Update.fromApp(context, app, isIncompatible = update.isIncompatible)
+                    Update.fromApp(
+                        context,
+                        app,
+                        isIncompatible = update.isIncompatible,
+                        asPhone = offer?.asPhone == true
+                    )
                 }
             }
         )
