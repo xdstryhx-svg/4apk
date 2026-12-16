@@ -26,6 +26,9 @@ import com.aurora.gplayapi.api.TopChartType
 import com.aurora.gplayapi.model.ContentType
 import com.aurora.store.R
 import com.aurora.store.compose.navigation.Destination
+import com.aurora.store.compose.navigation.FocusArea
+import com.aurora.store.compose.navigation.FocusRole
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.util.Preferences
 import com.aurora.store.viewmodel.category.CategoryViewModel
 import com.aurora.store.viewmodel.homestream.StreamViewModel
@@ -65,20 +68,33 @@ fun AppsGamesScreen(
     val coroutineScope = rememberCoroutineScope()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        PrimaryTabRow(
-            modifier = Modifier.fillMaxWidth(),
-            selectedTabIndex = pagerState.currentPage
-        ) {
-            tabs.forEachIndexed { index, tab ->
-                Tab(
-                    selected = pagerState.currentPage == index,
-                    onClick = {
-                        coroutineScope.launch {
-                            pagerState.animateScrollToPage(index)
-                        }
-                    },
-                    text = { Text(stringResource(tab.titleRes)) }
-                )
+        // With the D-pad, focus coming into the tabs lands on the open one, not on the tab that
+        // happens to lie level with where focus comes from, e.g. the middle one above the
+        // full-width title of the first row of apps (see FocusArea)
+        FocusArea(key = "tabs $pageType", returnsToLeft = false) {
+            PrimaryTabRow(
+                modifier = Modifier.fillMaxWidth(),
+                selectedTabIndex = pagerState.currentPage
+            ) {
+                tabs.forEachIndexed { index, tab ->
+                    Tab(
+                        modifier = Modifier.focusReturnTarget(
+                            key = tab,
+                            role = if (pagerState.currentPage == index) {
+                                FocusRole.Selected
+                            } else {
+                                FocusRole.Normal
+                            }
+                        ),
+                        selected = pagerState.currentPage == index,
+                        onClick = {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(index)
+                            }
+                        },
+                        text = { Text(stringResource(tab.titleRes)) }
+                    )
+                }
             }
         }
 

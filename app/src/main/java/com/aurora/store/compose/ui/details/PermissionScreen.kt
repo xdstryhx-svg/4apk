@@ -36,6 +36,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.extensions.adaptiveNavigationIcon
 import com.aurora.extensions.isWindowCompact
+import com.aurora.extensions.readableWithDpad
 import com.aurora.gplayapi.model.App
 import com.aurora.store.R
 import com.aurora.store.compose.composable.Info
@@ -127,6 +128,7 @@ private fun ScreenContent(
                                 }
                             }
                         Info(
+                            modifier = Modifier.readableWithDpad(),
                             title = AnnotatedString(text = label),
                             titleMaxLines = Int.MAX_VALUE,
                             trailing = if (permission in newPermissions) {

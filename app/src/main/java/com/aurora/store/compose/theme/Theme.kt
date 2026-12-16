@@ -10,10 +10,13 @@ import android.content.SharedPreferences
 import android.os.Build
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalRippleThemeConfiguration
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -110,5 +113,15 @@ fun AuroraTheme(content: @Composable () -> Unit) {
         }
     }
 
-    MaterialExpressiveTheme(colorScheme = colorScheme, content = content)
+    MaterialExpressiveTheme(colorScheme = colorScheme) {
+        // The default focus indication is a 10 % state layer, which is barely visible on filled
+        // and tonal buttons when navigating with a D-pad or keyboard (Android TV, Chromebooks).
+        // The inset focus ring draws a two-tone outline instead and is only shown outside of
+        // touch mode, so touch users see no change.
+        CompositionLocalProvider(
+            LocalRippleThemeConfiguration provides
+                RippleDefaults.InsetFocusRingRippleThemeConfiguration,
+            content = content
+        )
+    }
 }

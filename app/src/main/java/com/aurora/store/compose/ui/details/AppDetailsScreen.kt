@@ -8,10 +8,12 @@ package com.aurora.store.compose.ui.details
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,7 +43,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -49,6 +55,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewScreenSizes
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
@@ -71,14 +78,22 @@ import com.aurora.store.compose.composable.ContainedLoadingIndicator
 import com.aurora.store.compose.composable.InsufficientStorageDialog
 import com.aurora.store.compose.composable.PermissionUpdateWarningDialog
 import com.aurora.store.compose.composable.Placeholder
+import com.aurora.store.compose.composable.RowFocusAnchor
 import com.aurora.store.compose.composable.ScrollHint
 import com.aurora.store.compose.composable.SectionHeader
 import com.aurora.store.compose.composable.ShimmerCarouselSection
 import com.aurora.store.compose.composable.StreamCarousel
 import com.aurora.store.compose.composable.TopAppBar
 import com.aurora.store.compose.composable.TrackerUpdateWarningDialog
+import com.aurora.store.compose.composable.rememberRowFocusAnchor
 import com.aurora.store.compose.navigation.Destination
+import com.aurora.store.compose.navigation.FocusArea
+import com.aurora.store.compose.navigation.FocusRole
+import com.aurora.store.compose.navigation.FocusStartsOnPrimary
+import com.aurora.store.compose.navigation.LocalFocusArea
+import com.aurora.store.compose.navigation.LocalFocusReturn
 import com.aurora.store.compose.navigation.Screen
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.AppPreviewProvider
 import com.aurora.store.compose.preview.ThemePreviewProvider
 import com.aurora.store.compose.ui.commons.ForceRestartDialog
@@ -112,6 +127,7 @@ import com.aurora.store.data.model.StorageRequirement
 import com.aurora.store.data.providers.PermissionProvider.Companion.isGranted
 import com.aurora.store.data.providers.PermissionProvider.Companion.isPermittedToInstall
 import com.aurora.store.data.room.account.Account
+import com.aurora.store.data.room.update.Update
 import com.aurora.store.util.FlavouredUtil
 import com.aurora.store.util.PackageUtil
 import com.aurora.store.util.Preferences
@@ -121,15 +137,40 @@ import com.aurora.store.util.ShortcutManagerUtil
 import com.aurora.store.util.StorageUtil
 import com.aurora.store.viewmodel.details.AppDetailsViewModel
 import com.jakewharton.processphoenix.ProcessPhoenix
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+/** Labels and actions of the button row for one state of the app */
+private class ActionsState(
+    val primary: String,
+    val secondary: String,
+    val isPrimaryEnabled: Boolean = true,
+    val isSecondaryEnabled: Boolean = true,
+    val onPrimary: () -> Unit = {},
+    val onSecondary: () -> Unit = {}
+)
+
+/**
+ * The label of the primary action while the app is on its way in: the step it is at, as the
+ * update list shows it, since there is nothing to open yet. `null` while nothing is under way.
+ * [isChecking] covers the checks between pressing "Update" and the download being queued.
+ */
+@StringRes
+internal fun busyLabel(state: AppState, isChecking: Boolean): Int? = when (state) {
+    is AppState.Queued -> R.string.status_queued
+    is AppState.Downloading -> R.string.status_downloading
+    is AppState.Verifying -> R.string.status_verifying
+    is AppState.Installing -> R.string.action_installing
+    is AppState.Purchasing -> R.string.action_preparing
+    else -> if (isChecking) R.string.action_preparing else null
+}
 
 @Composable
 fun AppDetailsScreen(
     packageName: String,
     onNavigateTo: (Destination) -> Unit,
     viewModel: AppDetailsViewModel = hiltViewModel(key = packageName),
-    forceSinglePane: Boolean = false
+    forceSinglePane: Boolean = false,
+    listFocusRequester: FocusRequester? = null
 ) {
     val context = LocalContext.current
 
@@ -150,6 +191,9 @@ fun AppDetailsScreen(
         viewModel.testingProgramSubscribed.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     var storageWarning by remember { mutableStateOf<StorageRequirement?>(null) }
+    val updateCheck = remember(packageName) { viewModel.updateChecks.forApp(packageName) }
+    val checkingUpdates by viewModel.updateChecks.checking.collectAsStateWithLifecycle()
+    val heldUpdates by viewModel.updateChecks.held.collectAsStateWithLifecycle()
 
     LaunchedEffect(key1 = packageName) { viewModel.fetchAppDetails(packageName) }
 
@@ -178,84 +222,94 @@ fun AppDetailsScreen(
         }
     }
 
-    AnimatedContent(
-        targetState = state,
-        contentKey = { stateKey(it, app) },
-        transitionSpec = { fadeIn() togetherWith fadeOut() },
-        label = "AppDetailsState"
-    ) { currentState ->
-        when {
-            currentState is AppState.Error ->
-                ScreenContentError(
-                    message = currentState.message,
-                    onRetry = { viewModel.fetchAppDetails(packageName) }
-                )
+    // With a D-pad, the details open on their main action, the way app stores on TVs do, also
+    // next to a list and while they still load (see FocusArea)
+    FocusArea(key = packageName) {
+        FocusStartsOnPrimary()
+        AnimatedContent(
+            targetState = state,
+            contentKey = { stateKey(it, app) },
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "AppDetailsState"
+        ) { currentState ->
+            when {
+                currentState is AppState.Error ->
+                    ScreenContentError(
+                        message = currentState.message,
+                        onRetry = { viewModel.fetchAppDetails(packageName) }
+                    )
 
-            currentState is AppState.Loading || app == null ->
-                ScreenContentLoading()
+                currentState is AppState.Loading || app == null ->
+                    ScreenContentLoading()
 
-            else -> {
-                val loadedApp = app!!
-                ScreenContentApp(
-                    app = loadedApp,
-                    featuredReviews = featuredReviews,
-                    userReview = userReview,
-                    suggestionsBundle = suggestionsBundle,
-                    isFavorite = favorite,
-                    isAnonymous = viewModel.authProvider.isAnonymous,
-                    canDownload = canDownload,
-                    testingProgramUpdating = testingProgramUpdating,
-                    testingProgramSubscribed = testingProgramSubscribed,
-                    state = currentState,
-                    plexusScores = plexusScores,
-                    dataSafetyReport = dataSafetyReport,
-                    categoryIconUrl = categoryIconUrl,
-                    exodusReport = exodusReport,
-                    onNavigateTo = onNavigateTo,
-                    onLoadMoreCluster = { cluster -> viewModel.loadMoreCluster(cluster) },
-                    accounts = accounts,
-                    storageWarning = storageWarning,
-                    onDismissStorageWarning = { storageWarning = null },
-                    onDownload = { requestedApp -> viewModel.enqueueDownload(requestedApp) },
-                    onDownloadWith = { requestedApp, accountId ->
-                        viewModel.enqueueDownloadWith(requestedApp, accountId)
-                    },
-                    onFavorite = { viewModel.toggleFavourite(loadedApp) },
-                    onCancelDownload = { viewModel.cancelDownload(loadedApp) },
-                    onUninstall = { AppInstaller.uninstall(context, packageName) },
-                    onOpen = {
-                        try {
-                            context.startActivity(
-                                PackageUtil.getLaunchIntent(context, packageName)
+                else -> {
+                    val loadedApp = app!!
+                    ScreenContentApp(
+                        app = loadedApp,
+                        featuredReviews = featuredReviews,
+                        userReview = userReview,
+                        suggestionsBundle = suggestionsBundle,
+                        isFavorite = favorite,
+                        isAnonymous = viewModel.authProvider.isAnonymous,
+                        canDownload = canDownload,
+                        testingProgramUpdating = testingProgramUpdating,
+                        testingProgramSubscribed = testingProgramSubscribed,
+                        state = currentState,
+                        plexusScores = plexusScores,
+                        dataSafetyReport = dataSafetyReport,
+                        categoryIconUrl = categoryIconUrl,
+                        exodusReport = exodusReport,
+                        onNavigateTo = onNavigateTo,
+                        onLoadMoreCluster = { cluster -> viewModel.loadMoreCluster(cluster) },
+                        accounts = accounts,
+                        storageWarning = storageWarning,
+                        onDismissStorageWarning = { storageWarning = null },
+                        onDownload = { requestedApp -> viewModel.enqueueDownload(requestedApp) },
+                        onDownloadWith = { requestedApp, accountId ->
+                            viewModel.enqueueDownloadWith(requestedApp, accountId)
+                        },
+                        onFavorite = { viewModel.toggleFavourite(loadedApp) },
+                        onCancelDownload = { viewModel.cancelDownload(loadedApp) },
+                        onUninstall = { AppInstaller.uninstall(context, packageName) },
+                        onOpen = {
+                            try {
+                                context.startActivity(
+                                    PackageUtil.getLaunchIntent(context, packageName)
+                                )
+                            } catch (_: ActivityNotFoundException) {
+                                context.toast(R.string.unable_to_open)
+                            }
+                        },
+                        onTestingSubscriptionChange = { subscribe ->
+                            viewModel.updateTestingProgramStatus(packageName, subscribe)
+                        },
+                        onSubmitReview = { rating, title, comment ->
+                            viewModel.postAppReview(
+                                loadedApp.packageName,
+                                Review(title = title, comment = comment, rating = rating),
+                                testingProgramSubscribed
+                                    ?: loadedApp.testingProgram?.isSubscribed
+                                    ?: false
                             )
-                        } catch (_: ActivityNotFoundException) {
-                            context.toast(R.string.unable_to_open)
+                        },
+                        onDeleteReview = { viewModel.deleteAppReview(loadedApp) },
+                        forceSinglePane = forceSinglePane,
+                        listFocusRequester = listFocusRequester,
+                        isCheckingUpdate = updateCheck.isChecking(checkingUpdates),
+                        updateQuestion = updateCheck.question(heldUpdates),
+                        onUpdate = viewModel::update,
+                        onCheckThenUpdate = updateCheck::start,
+                        onCancelCheck = updateCheck::cancel,
+                        onConfirmUpdate = updateCheck::confirmed,
+                        onDeclineUpdate = updateCheck::declined,
+                        onFetchTopChart = viewModel::topChartCluster,
+                        onForceRestart = {
+                            val intent = Intent(context, ComposeActivity::class.java)
+                                .putExtra("packageName", packageName)
+                            ProcessPhoenix.triggerRebirth(context, intent)
                         }
-                    },
-                    onTestingSubscriptionChange = { subscribe ->
-                        viewModel.updateTestingProgramStatus(packageName, subscribe)
-                    },
-                    onSubmitReview = { rating, title, comment ->
-                        viewModel.postAppReview(
-                            loadedApp.packageName,
-                            Review(title = title, comment = comment, rating = rating),
-                            testingProgramSubscribed
-                                ?: loadedApp.testingProgram?.isSubscribed
-                                ?: false
-                        )
-                    },
-                    onDeleteReview = { viewModel.deleteAppReview(loadedApp) },
-                    forceSinglePane = forceSinglePane,
-                    onCheckNewTrackers = { pkg, installedVc ->
-                        viewModel.getNewTrackers(pkg, installedVc)
-                    },
-                    onFetchTopChart = viewModel::topChartCluster,
-                    onForceRestart = {
-                        val intent = Intent(context, ComposeActivity::class.java)
-                            .putExtra("packageName", packageName)
-                        ProcessPhoenix.triggerRebirth(context, intent)
-                    }
-                )
+                    )
+                }
             }
         }
     }
@@ -333,12 +387,15 @@ private fun ScreenContentApp(
     onDeleteReview: () -> Unit = {},
     windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfoV2(),
     forceSinglePane: Boolean = false,
+    listFocusRequester: FocusRequester? = null,
     onFetchTopChart: suspend (chart: TopChart, title: String) -> StreamCluster? = { _, _ -> null },
-    onCheckNewTrackers: suspend (
-        packageName: String,
-        installedVersionCode: Long
-    ) -> List<ExodusTracker> =
-        { _, _ -> emptyList() },
+    isCheckingUpdate: Boolean = false,
+    updateQuestion: Pair<Update, List<ExodusTracker>>? = null,
+    onUpdate: (update: Update) -> Unit = {},
+    onCheckThenUpdate: (update: Update) -> Unit = {},
+    onCancelCheck: () -> Unit = {},
+    onConfirmUpdate: (update: Update) -> Unit = {},
+    onDeclineUpdate: (update: Update) -> Unit = {},
     onForceRestart: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -353,6 +410,12 @@ private fun ScreenContentApp(
 
     var scaffoldDirective = calculatePaneScaffoldDirective(windowAdaptiveInfo)
     var isScreenshotOpen by remember { mutableStateOf(false) }
+    val suggestionRowFocus = rememberRowFocusAnchor()
+
+    val towardsList = when (LocalLayoutDirection.current) {
+        LayoutDirection.Ltr -> FocusDirection.Left
+        LayoutDirection.Rtl -> FocusDirection.Right
+    }
 
     if (forceSinglePane || isScreenshotOpen) {
         scaffoldDirective = scaffoldDirective.copy(maxHorizontalPartitions = 1)
@@ -394,24 +457,10 @@ private fun ScreenContentApp(
     val warnTrackers = remember {
         Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, false)
     }
-    var trackerWarning by remember { mutableStateOf<List<ExodusTracker>?>(null) }
     val warnPermissions = remember {
         Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_PERMISSIONS, false)
     }
     var permissionWarning by remember { mutableStateOf<List<String>?>(null) }
-    var isChecking by remember { mutableStateOf(false) }
-    var checkJob by remember { mutableStateOf<Job?>(null) }
-
-    // Keep the "checking" actions until the app leaves Updatable (i.e. the download it started has
-    // taken over the state), so the button doesn't flash back to "Update" between the two.
-    LaunchedEffect(state) {
-        if (state !is AppState.Updatable) isChecking = false
-    }
-
-    // A blocked download leaves the app Updatable, so the effect above never fires.
-    LaunchedEffect(storageWarning) {
-        if (storageWarning != null) isChecking = false
-    }
 
     if (showRestartDialog) {
         ForceRestartDialog(onConfirm = onForceRestart)
@@ -435,8 +484,12 @@ private fun ScreenContentApp(
         }
     }
 
+    /**
+     * Installs [requestedApp], by default this page's app at its version, once the steps that
+     * need this page are done: the permission to install and the hint on microG.
+     */
     fun onInstall(
-        requestedApp: App = app,
+        requestedApp: App? = null,
         ignoreMicroG: Boolean = false,
         accountId: String? = null
     ) {
@@ -445,48 +498,32 @@ private fun ScreenContentApp(
                 FlavouredUtil.promptMicroGInstall(context)
 
             if (shouldPromptMicroGInstall && !ignoreMicroG) {
-                isChecking = false
                 showExtraPane(ExtraScreen.MicroG)
             } else {
-                if (accountId != null) {
-                    onDownloadWith(requestedApp, accountId)
-                } else {
-                    onDownload(requestedApp)
+                when {
+                    accountId != null -> onDownloadWith(requestedApp ?: app, accountId)
+
+                    requestedApp != null -> onDownload(requestedApp)
+
+                    // An update goes the way of the Updates list's, through the checks both
+                    // share, which go on once this page is closed. That is why the steps above
+                    // come before the check rather than after it.
+                    state is AppState.Updatable -> {
+                        val update = Update.fromApp(context, app)
+                        if (warnTrackers) onCheckThenUpdate(update) else onUpdate(update)
+                    }
+
+                    else -> onDownload(app)
                 }
                 onNavigateBack()
             }
         } else {
-            isChecking = false
             val requiredPermissions = setOfNotNull(
                 PermissionType.INSTALL_UNKNOWN_APPS,
                 if (app.fileList.requiresObbDir()) PermissionType.STORAGE_MANAGER else null,
                 if (app.fileList.requiresObbDir()) PermissionType.EXTERNAL_STORAGE else null
             )
             showExtraPane(Screen.PermissionRationale(requiredPermissions = requiredPermissions))
-        }
-    }
-
-    fun onCancelCheck() {
-        checkJob?.cancel()
-        checkJob = null
-        isChecking = false
-    }
-
-    fun checkTrackersThenInstall() {
-        if (!warnTrackers) {
-            onInstall()
-            return
-        }
-        isChecking = true
-        checkJob = coroutineScope.launch {
-            val installedVc =
-                PackageUtil.getInstalledVersionCode(context, app.packageName)
-            val trackers = onCheckNewTrackers(app.packageName, installedVc)
-            if (trackers.isEmpty()) {
-                onInstall()
-            } else {
-                trackerWarning = trackers
-            }
         }
     }
 
@@ -497,7 +534,7 @@ private fun ScreenContentApp(
             emptyList()
         }
         if (newPermissions.isEmpty()) {
-            checkTrackersThenInstall()
+            onInstall()
         } else {
             permissionWarning = newPermissions
         }
@@ -508,23 +545,19 @@ private fun ScreenContentApp(
             permissions = permissions,
             onConfirm = {
                 permissionWarning = null
-                checkTrackersThenInstall()
+                onInstall()
             },
             onDismiss = { permissionWarning = null }
         )
     }
 
-    trackerWarning?.let { trackers ->
+    // The question of this page's app only; the Updates list asks all of them, also this one
+    // once this page is closed
+    updateQuestion?.let { (update, trackers) ->
         TrackerUpdateWarningDialog(
             trackers = trackers,
-            onConfirm = {
-                trackerWarning = null
-                onInstall()
-            },
-            onDismiss = {
-                trackerWarning = null
-                isChecking = false
-            }
+            onConfirm = { onConfirmUpdate(update) },
+            onDismiss = { onDeclineUpdate(update) }
         )
     }
 
@@ -584,85 +617,69 @@ private fun ScreenContentApp(
 
     @Composable
     fun SetupActions() {
-        if (isChecking) {
-            Actions(
-                primaryActionDisplayName = stringResource(R.string.action_open),
-                secondaryActionDisplayName = stringResource(R.string.action_cancel),
-                isPrimaryActionEnabled = false,
-                onSecondaryAction = ::onCancelCheck
+        // One row of buttons for every state, only its labels and actions change. Replacing the
+        // row, e.g. once an install got queued and again once it downloads, took D-pad focus off
+        // the button that was just pressed, mostly to the top of the screen.
+        val busy = busyLabel(state, isCheckingUpdate)
+        val actions = when {
+            busy != null -> ActionsState(
+                primary = stringResource(busy),
+                secondary = stringResource(R.string.action_cancel),
+                isPrimaryEnabled = false,
+                // A download that shows is what Cancel ends, as on the list's rows. Its check is
+                // dropped too: one that still shows would wait for a download that never comes.
+                onSecondary = if (busyLabel(state, isChecking = false) != null) {
+                    {
+                        onCancelCheck()
+                        onCancelDownload()
+                    }
+                } else {
+                    onCancelCheck
+                }
             )
-            return
-        }
-        AnimatedContent(
-            targetState = state,
-            contentKey = { it::class },
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "Actions"
-        ) { currentState ->
-            when (currentState) {
-                is AppState.Queued,
-                is AppState.Purchasing,
-                is AppState.Downloading -> {
-                    Actions(
-                        primaryActionDisplayName = stringResource(R.string.action_open),
-                        secondaryActionDisplayName = stringResource(R.string.action_cancel),
-                        isPrimaryActionEnabled = false,
-                        onSecondaryAction = onCancelDownload
-                    )
-                }
 
-                is AppState.Verifying,
-                is AppState.Installing -> {
-                    Actions(
-                        primaryActionDisplayName = stringResource(R.string.action_open),
-                        secondaryActionDisplayName = stringResource(R.string.action_cancel),
-                        isPrimaryActionEnabled = false,
-                        onSecondaryAction = onCancelDownload
-                    )
-                }
+            state is AppState.Updatable -> ActionsState(
+                primary = stringResource(R.string.action_update),
+                secondary = stringResource(R.string.action_uninstall),
+                onPrimary = ::onUpdateClicked,
+                onSecondary = onUninstall
+            )
 
-                is AppState.Updatable -> {
-                    Actions(
-                        primaryActionDisplayName = stringResource(R.string.action_update),
-                        secondaryActionDisplayName = stringResource(R.string.action_uninstall),
-                        onPrimaryAction = ::onUpdateClicked,
-                        onSecondaryAction = onUninstall
-                    )
+            state is AppState.Installed -> {
+                val canOpen = remember(app.packageName) {
+                    PackageUtil.getLaunchIntent(context, app.packageName) != null
                 }
-
-                is AppState.Installed -> {
-                    val canOpen = remember(app.packageName) {
-                        PackageUtil.getLaunchIntent(context, app.packageName) != null
-                    }
-                    Actions(
-                        primaryActionDisplayName = stringResource(R.string.action_open),
-                        secondaryActionDisplayName = stringResource(R.string.action_uninstall),
-                        onPrimaryAction = onOpen,
-                        onSecondaryAction = onUninstall,
-                        isPrimaryActionEnabled = canOpen
-                    )
-                }
-
-                else -> {
-                    val primaryActionName = if (currentState is AppState.Archived) {
-                        stringResource(R.string.action_unarchive)
-                    } else {
-                        if (app.isFree) stringResource(R.string.action_install) else app.price
-                    }
-
-                    Actions(
-                        primaryActionDisplayName = primaryActionName,
-                        secondaryActionDisplayName = stringResource(
-                            R.string.title_manual_download
-                        ),
-                        isPrimaryActionEnabled = canAcquire,
-                        isSecondaryActionEnabled = canAcquire,
-                        onPrimaryAction = ::onInstall,
-                        onSecondaryAction = { showExtraPane(ExtraScreen.ManualDownload) }
-                    )
-                }
+                ActionsState(
+                    primary = stringResource(R.string.action_open),
+                    secondary = stringResource(R.string.action_uninstall),
+                    onPrimary = onOpen,
+                    onSecondary = onUninstall,
+                    isPrimaryEnabled = canOpen
+                )
             }
+
+            else -> ActionsState(
+                primary = when {
+                    state is AppState.Archived -> stringResource(R.string.action_unarchive)
+                    app.isFree -> stringResource(R.string.action_install)
+                    else -> app.price
+                },
+                secondary = stringResource(R.string.title_manual_download),
+                isPrimaryEnabled = canAcquire,
+                isSecondaryEnabled = canAcquire,
+                onPrimary = ::onInstall,
+                onSecondary = { showExtraPane(ExtraScreen.ManualDownload) }
+            )
         }
+        Actions(
+            primaryActionModifier = Modifier.focusReturnTarget(role = FocusRole.Primary),
+            primaryActionDisplayName = actions.primary,
+            secondaryActionDisplayName = actions.secondary,
+            isPrimaryActionEnabled = actions.isPrimaryEnabled,
+            isSecondaryActionEnabled = actions.isSecondaryEnabled,
+            onPrimaryAction = actions.onPrimary,
+            onSecondaryAction = actions.onSecondary
+        )
     }
 
     @Composable
@@ -676,9 +693,19 @@ private fun ScreenContentApp(
         ) { paddingValues ->
             val listState = rememberLazyListState()
             Box(
+                // Towards the list they were opened from, the content leads back to that list.
+                // Focus search would otherwise stop at the nearer back button above it.
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
+                    .focusProperties {
+                        onExit = {
+                            if (requestedFocusDirection == towardsList) {
+                                listFocusRequester?.requestFocus()
+                            }
+                        }
+                    }
+                    .focusGroup()
             ) {
                 LazyColumn(
                     modifier = Modifier
@@ -819,6 +846,7 @@ private fun ScreenContentApp(
                     if (shouldShowMenuOnMainPane) {
                         suggestionClusterItems(
                             suggestionsBundle = suggestionsBundle,
+                            rowFocus = suggestionRowFocus,
                             onAppClick = { onNavigateTo(Destination.AppDetails(it.packageName)) },
                             onClusterScrolled = onLoadMoreCluster
                         )
@@ -920,13 +948,32 @@ private fun ScreenContentApp(
         else -> {}
     }
 
+    // A pane opened from the details, e.g. manual download, is an area of its own: once it
+    // closes with focus in it, focus returns to where it came from into the pane, e.g. the menu
+    // button (see FocusReturn)
+    val focusReturn = LocalFocusReturn.current
+    val focusArea = LocalFocusArea.current
+
     NavigableSupportingPaneScaffold(
         navigator = scaffoldNavigator,
-        mainPane = { AnimatedPane { MainPane() } },
+        // The scaffold moves focus into the pane it navigates to, by default onto the pane's
+        // first element, the back button: when the details show and when a pane beside them
+        // closes. Take it where focus enters the details instead (see FocusArea).
+        mainPane = {
+            AnimatedPane(
+                modifier = Modifier.focusProperties {
+                    onEnter = {
+                        if (requestedFocusDirection == FocusDirection.Enter) {
+                            focusReturn?.enter(this, focusArea)
+                        }
+                    }
+                }
+            ) { MainPane() }
+        },
         supportingPane = { AnimatedPane { SupportingPane() } },
         extraPane = {
             scaffoldNavigator.currentDestination?.contentKey?.let { screen ->
-                AnimatedPane { ExtraPane(screen) }
+                AnimatedPane { FocusArea(key = screen) { ExtraPane(screen) } }
             }
         }
     )
@@ -938,6 +985,7 @@ private fun ScreenContentApp(
  */
 private fun LazyListScope.suggestionClusterItems(
     suggestionsBundle: StreamBundle?,
+    rowFocus: RowFocusAnchor,
     onAppClick: (App) -> Unit,
     onClusterScrolled: (StreamCluster) -> Unit
 ) {
@@ -957,6 +1005,7 @@ private fun LazyListScope.suggestionClusterItems(
         item(key = "cluster-row-${cluster.id}") {
             ClusterRow(
                 cluster = cluster,
+                rowFocus = rowFocus,
                 onAppClick = onAppClick,
                 onClusterScrolled = onClusterScrolled
             )

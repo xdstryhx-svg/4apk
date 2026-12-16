@@ -30,6 +30,7 @@ fun DispenserListItem(
         leading = {
             Icon(painter = painterResource(R.drawable.ic_server), contentDescription = null)
         },
+        trailingIsAction = true,
         trailing = {
             TextButton(onClick = onClear) {
                 Text(

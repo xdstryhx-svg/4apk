@@ -60,6 +60,9 @@ import com.aurora.gplayapi.model.App
 import com.aurora.store.R
 import com.aurora.store.compose.composable.Info
 import com.aurora.store.compose.composable.TopAppBar
+import com.aurora.store.compose.navigation.FocusRole
+import com.aurora.store.compose.navigation.FocusStartsOnPrimary
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.AppPreviewProvider
 import com.aurora.store.compose.preview.ThemePreviewProvider
 import com.aurora.store.compose.ui.sheets.VersionPickerSheet
@@ -120,6 +123,9 @@ private fun ScreenContent(
     val coroutineScope = rememberCoroutineScope()
     val snackBarHostState = remember { SnackbarHostState() }
     val errorMessage = stringResource(R.string.manual_download_version_error)
+
+    // With a D-pad, the pane opens on looking up the versions, not on the arrow at the top
+    FocusStartsOnPrimary()
 
     val focusManager = LocalFocusManager.current
     var versionCode by remember {
@@ -200,7 +206,9 @@ private fun ScreenContent(
                 )
 
                 Button(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusReturnTarget(role = FocusRole.Primary),
                     enabled = !state.inProgress(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -228,8 +236,12 @@ private fun ScreenContent(
                     dimensionResource(R.dimen.spacing_medium)
                 )
             ) {
+                // Both buttons close the pane: focus stays on them until it returns to where the
+                // pane was opened from (see FocusReturn)
                 FilledTonalButton(
-                    modifier = Modifier.weight(1F),
+                    modifier = Modifier
+                        .weight(1F)
+                        .focusReturnTarget(),
                     onClick = { activity?.onBackPressedDispatcher?.onBackPressed() }
                 ) {
                     Text(
@@ -240,12 +252,11 @@ private fun ScreenContent(
                 }
 
                 Button(
-                    modifier = Modifier.weight(1F),
+                    modifier = Modifier
+                        .weight(1F)
+                        .focusReturnTarget(),
                     enabled = !state.inProgress() && versionCode.text.isNotBlank(),
-                    onClick = {
-                        onRequestInstall(versionCode.text.toLong())
-                        focusManager.clearFocus()
-                    }
+                    onClick = { onRequestInstall(versionCode.text.toLong()) }
                 ) {
                     Text(
                         text = stringResource(R.string.action_install),

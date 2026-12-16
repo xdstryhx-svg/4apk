@@ -27,6 +27,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import com.aurora.store.R
+import com.aurora.store.compose.navigation.FocusRole
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.ThemePreviewProvider
 
 /**
@@ -63,7 +65,11 @@ fun Placeholder(
             textAlign = TextAlign.Center
         )
         if (actionLabel != null && onAction != null) {
-            FilledTonalButton(onClick = onAction) {
+            // Takes focus when the content it replaces goes, e.g. the last row of a list
+            FilledTonalButton(
+                modifier = Modifier.focusReturnTarget(role = FocusRole.Placeholder),
+                onClick = onAction
+            ) {
                 Text(
                     text = actionLabel,
                     maxLines = 1,

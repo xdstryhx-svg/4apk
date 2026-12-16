@@ -27,6 +27,7 @@ import androidx.compose.ui.tooling.preview.PreviewWrapper
 import com.aurora.Constants
 import com.aurora.store.R
 import com.aurora.store.compose.composable.TopAppBar
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.ThemePreviewProvider
 import com.aurora.store.data.model.AppState
 import com.aurora.store.util.PackageUtil
@@ -54,7 +55,11 @@ fun AppDetailsMenu(
         expanded = false
     }
 
-    IconToggleButton(checked = isFavorite, onCheckedChange = { onClick(MenuItem.FAVORITE) }) {
+    IconToggleButton(
+        modifier = Modifier.focusReturnTarget(),
+        checked = isFavorite,
+        onCheckedChange = { onClick(MenuItem.FAVORITE) }
+    ) {
         Icon(
             painter = if (isFavorite) {
                 painterResource(R.drawable.ic_favorite_checked)
@@ -65,7 +70,7 @@ fun AppDetailsMenu(
         )
     }
 
-    IconButton(onClick = { onClick(MenuItem.SHARE) }) {
+    IconButton(modifier = Modifier.focusReturnTarget(), onClick = { onClick(MenuItem.SHARE) }) {
         Icon(
             painter = painterResource(R.drawable.ic_share),
             contentDescription = stringResource(R.string.action_share)
@@ -73,7 +78,7 @@ fun AppDetailsMenu(
     }
 
     Box(modifier = modifier) {
-        IconButton(onClick = { expanded = true }) {
+        IconButton(modifier = Modifier.focusReturnTarget(), onClick = { expanded = true }) {
             Icon(
                 painter = painterResource(R.drawable.ic_more_vert),
                 contentDescription = stringResource(R.string.menu)

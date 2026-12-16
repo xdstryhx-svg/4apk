@@ -6,6 +6,8 @@
 # Built application files
 *.apk
 *.ap_
+# Test fixtures
+!app/src/androidTest/assets/**/*.apk
 
 # Files for the Dalvik VM
 *.dex

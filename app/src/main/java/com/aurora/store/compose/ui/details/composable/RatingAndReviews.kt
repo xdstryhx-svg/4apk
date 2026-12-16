@@ -34,8 +34,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.tooling.preview.datasource.LoremIpsum
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import com.aurora.extensions.isWindowCompact
+import com.aurora.extensions.pagerWithDpad
+import com.aurora.extensions.readableWithDpad
 import com.aurora.gplayapi.model.App
 import com.aurora.gplayapi.model.Rating
 import com.aurora.gplayapi.model.Review
@@ -125,11 +128,37 @@ fun RatingAndReviews(
         }
     }
 
-    if (featuredReviews.isNotEmpty()) {
+    if (featuredReviews.isEmpty()) return
+    val spacing = dimensionResource(R.dimen.spacing_medium)
+    if (!windowAdaptiveInfo.isWindowCompact) {
+        // Wide windows list the featured reviews one below the other, each as tall as its text.
+        // One full-width card per page showed a single review there, with most of the card empty
+        // beside a short comment, and the others only one by one.
+        Column(
+            modifier = Modifier.padding(horizontal = spacing),
+            verticalArrangement = Arrangement.spacedBy(spacing)
+        ) {
+            featuredReviews.fastForEach { review ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(dimensionResource(R.dimen.radius_small)))
+                        .background(color = MaterialTheme.colorScheme.surfaceContainer)
+                        .readableWithDpad()
+                ) {
+                    ReviewListItem(review = review)
+                }
+            }
+        }
+    } else {
         val pagerState = rememberPagerState { featuredReviews.size }
+        // The next review shows at the edge: a single full-width card gave no hint that there
+        // are more, especially with the D-pad, which turns the pages without a swipe
+        val peek = if (featuredReviews.size > 1) dimensionResource(R.dimen.review_peek) else 0.dp
         HorizontalPager(
+            modifier = Modifier.pagerWithDpad(pagerState),
             state = pagerState,
-            contentPadding = PaddingValues(horizontal = dimensionResource(R.dimen.spacing_medium)),
+            contentPadding = PaddingValues(start = spacing, end = spacing + peek),
             pageSpacing = dimensionResource(R.dimen.spacing_medium)
         ) { page ->
             Box(

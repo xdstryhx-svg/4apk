@@ -8,6 +8,7 @@ package com.aurora.store.data.installer
 import android.content.Context
 import android.os.Process
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import com.aurora.extensions.TAG
 import com.aurora.store.AuroraApp
 import com.aurora.store.R
@@ -42,19 +43,29 @@ class RootInstaller @Inject constructor(
             )
     }
 
+    /** Whether the shell runs as root; tests put a stand-in here */
+    @VisibleForTesting
+    internal var hasRoot: () -> Boolean = { Shell.getShell().isRoot }
+
+    /** Runs [command] in the root shell; tests put a stand-in here */
+    @VisibleForTesting
+    internal var shell: (command: String) -> Shell.Result = { Shell.cmd(it).exec() }
+
     override fun install(download: Download) {
         super.install(download)
         if (isAlreadyQueued(download.packageName)) {
             Log.i(TAG, "${download.packageName} already queued")
         } else {
-            if (Shell.getShell().isRoot) {
-                download.sharedLibs.forEach {
-                    // Shared library packages cannot be updated
-                    if (!isSharedLibraryInstalled(context, it.packageName, it.versionCode)) {
-                        xInstall(download.packageName, download.versionCode, it.packageName)
+            if (hasRoot()) {
+                preparing(download.packageName) { preparation ->
+                    download.sharedLibs.forEach {
+                        // Shared library packages cannot be updated
+                        if (!isSharedLibraryInstalled(context, it.packageName, it.versionCode)) {
+                            xInstall(preparation, download.versionCode, it.packageName)
+                        }
                     }
+                    xInstall(preparation, download.versionCode)
                 }
-                xInstall(download.packageName, download.versionCode)
             } else {
                 postError(
                     download.packageName,
@@ -69,7 +80,12 @@ class RootInstaller @Inject constructor(
         }
     }
 
-    private fun xInstall(packageName: String, versionCode: Long, sharedLibPkgName: String = "") {
+    private fun xInstall(
+        preparation: Preparation,
+        versionCode: Long,
+        sharedLibPkgName: String = ""
+    ) {
+        val packageName = preparation.packageName
         var totalSize = 0
 
         for (file in getFiles(packageName, versionCode, sharedLibPkgName)) {
@@ -78,8 +94,7 @@ class RootInstaller @Inject constructor(
 
         val userId = Process.myUid() / 100_000
         val result: Shell.Result =
-            Shell.cmd("pm install-create -i $PLAY_PACKAGE_NAME --user $userId -r -S $totalSize")
-                .exec()
+            shell("pm install-create -i $PLAY_PACKAGE_NAME --user $userId -r -S $totalSize")
 
         val response = result.out
 
@@ -89,15 +104,21 @@ class RootInstaller @Inject constructor(
 
         if (found) {
             val sessionId = sessionIdMatcher.group(1)?.toInt()
-            if (Shell.getShell().isRoot && sessionId != null) {
+            if (hasRoot() && sessionId != null) {
                 for (file in getFiles(packageName, versionCode, sharedLibPkgName)) {
-                    Shell.cmd(
+                    shell(
                         "cat \"${file.absoluteFile}\" | pm install-write -S ${file.length()} $sessionId \"${file.name}\""
                     )
-                        .exec()
                 }
 
-                val shellResult = Shell.cmd("pm install-commit $sessionId").exec()
+                // Only checked: the commit waits until the app is installed, which a cancel
+                // cannot stop, and holding the cancel's lock that long would block it
+                if (!handOver(preparation)) {
+                    shell("pm install-abandon $sessionId")
+                    return
+                }
+
+                val shellResult = shell("pm install-commit $sessionId")
 
                 if (shellResult.isSuccess) {
                     // Installation is not yet finished if this is a shared library

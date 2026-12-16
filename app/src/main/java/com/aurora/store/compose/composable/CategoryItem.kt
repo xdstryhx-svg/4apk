@@ -30,6 +30,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.aurora.gplayapi.model.Category
 import com.aurora.store.R
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.ThemePreviewProvider
 
 @Composable
@@ -37,6 +38,7 @@ fun CategoryItem(modifier: Modifier = Modifier, category: Category, onClick: () 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .focusReturnTarget()
             .clickable(onClick = onClick)
             .padding(
                 horizontal = dimensionResource(R.dimen.spacing_medium),

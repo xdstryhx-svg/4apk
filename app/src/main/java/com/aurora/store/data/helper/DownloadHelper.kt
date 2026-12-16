@@ -21,6 +21,7 @@ import androidx.work.WorkRequest
 import com.aurora.extensions.TAG
 import com.aurora.gplayapi.model.App
 import com.aurora.store.AuroraApp
+import com.aurora.store.R
 import com.aurora.store.data.AccountRepository
 import com.aurora.store.data.event.InstallerEvent
 import com.aurora.store.data.installer.AppInstaller
@@ -37,16 +38,27 @@ import com.aurora.store.util.PathUtil
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
  * Helper class to work with the [DownloadWorker].
+ *
+ * A singleton: it keeps state that all its users share, like the reasons of failed downloads.
  */
+@Singleton
 class DownloadHelper @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloadDao: DownloadDao,
@@ -87,6 +99,35 @@ class DownloadHelper @Inject constructor(
         .stateIn(AuroraApp.scope, SharingStarted.WhileSubscribed(), emptyList())
 
     /**
+     * Reason of the last failure per package. Screens that were not showing the app when it
+     * failed (e.g. the Updates list while "Update all" walks through the queue) use it to explain
+     * a failed row instead of silently offering the action again. Cleared once the package is
+     * queued again or installed.
+     */
+    private val queue = DownloadQueue()
+    private val queuePositions = QueuePositions()
+
+    /**
+     * Reserves [count] consecutive places at the end of the download queue, for a list whose
+     * downloads must run in its order however late each one is enqueued, see [enqueueUpdate].
+     * @return the first place
+     */
+    fun reserveQueuePositions(count: Int): Long = queuePositions.reserve(count)
+
+    private val _failures = MutableStateFlow<Map<String, String>>(emptyMap())
+    val failures = _failures.asStateFlow()
+
+    private fun recordFailure(packageName: String, error: String?) {
+        val reason = error?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.download_failed)
+        _failures.update { it + (packageName to reason) }
+    }
+
+    private fun clearFailure(packageName: String) {
+        if (packageName in _failures.value) _failures.update { it - packageName }
+    }
+
+    /**
      * One-shot read of the current download record for [packageName], if any.
      */
     suspend fun getDownload(packageName: String): Download? =
@@ -107,14 +148,40 @@ class DownloadHelper @Inject constructor(
      * Removes failed download from the queue and starts observing for newly enqueued apps.
      */
     fun init() {
+        // Listen before anything else: an install that finished while Aurora was not running
+        // starts the app for its result, and the event bus keeps no history for late listeners
+        observeInstalls()
         AuroraApp.scope.launch {
             val downloads = downloadDao.downloads().firstOrNull() ?: emptyList()
             cancelFailedDownloads(downloads)
             finalizeStaleSelfUpdate(downloads)
+            settleFinishedInstalls(downloads)
             recoverStalledInstalls(downloads)
         }.invokeOnCompletion {
             observeDownloads()
-            observeInstalls()
+        }
+    }
+
+    /**
+     * Marks downloads as installed whose exact version is installed already. Their installer
+     * result never reached a running Aurora, so they would otherwise keep waiting for a
+     * confirmation nobody needs to give, and installing them again would download the app
+     * anew once their files are gone.
+     */
+    private suspend fun settleFinishedInstalls(downloads: List<Download>) {
+        downloads.filter {
+            it.packageName != context.packageName &&
+                it.status in setOf(
+                    DownloadStatus.COMPLETED,
+                    DownloadStatus.AWAITING_INSTALL,
+                    DownloadStatus.INSTALLING
+                ) &&
+                PackageUtil.getInstalledVersionCode(context, it.packageName) == it.versionCode
+        }.forEach {
+            Log.i(TAG, "${it.packageName} was installed while Aurora was away")
+            downloadDao.updateStatus(it.packageName, DownloadStatus.INSTALLED)
+            WorkManager.getInstance(context)
+                .cancelAllWorkByTag("$PACKAGE_NAME:${it.packageName}")
         }
     }
 
@@ -164,9 +231,20 @@ class DownloadHelper @Inject constructor(
      *   [DownloadStatus.AWAITING_INSTALL] so the downloaded files can be re-installed without
      *   re-downloading.
      */
-    private fun observeInstalls() {
-        AuroraApp.events.installerEvent.onEach { event ->
-            val existing = getDownload(event.packageName) ?: return@onEach
+    private fun observeInstalls() = AuroraApp.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        AuroraApp.events.installerEvent.collect { event ->
+            when (event) {
+                // A declined install prompt is the user's choice, not a failure to explain
+                is InstallerEvent.Failed -> if (!event.cancelled) {
+                    recordFailure(event.packageName, event.error)
+                }
+
+                is InstallerEvent.Installed -> clearFailure(event.packageName)
+
+                else -> {}
+            }
+
+            val existing = getDownload(event.packageName) ?: return@collect
             when (event) {
                 is InstallerEvent.Installing -> if (existing.status == DownloadStatus.COMPLETED) {
                     downloadDao.updateStatus(event.packageName, DownloadStatus.INSTALLING)
@@ -194,22 +272,17 @@ class DownloadHelper @Inject constructor(
 
                 else -> {}
             }
-        }.launchIn(AuroraApp.scope)
+        }
     }
 
     private fun observeDownloads() {
         downloadDao.downloads().onEach { list ->
             try {
                 // Serialize downloads: only start the next queued item once nothing else is
-                // actively purchasing/downloading/verifying. Previously this only checked for
-                // DOWNLOADING, so a worker in PURCHASING/VERIFYING didn't count and a second
-                // download could start concurrently and clobber the shared notification.
-                if (list.none { it.status in DownloadStatus.processing }) {
-                    list.find { it.status == DownloadStatus.QUEUED }
-                        ?.let { queuedDownload ->
-                            Log.i(TAG, "Enqueued download worker for ${queuedDownload.packageName}")
-                            trigger(queuedDownload)
-                        }
+                // actively purchasing/downloading/verifying, in the order they were enqueued
+                queue.next(list)?.let { queuedDownload ->
+                    Log.i(TAG, "Enqueued download worker for ${queuedDownload.packageName}")
+                    trigger(queuedDownload)
                 }
             } catch (exception: Exception) {
                 Log.e(TAG, "Failed to enqueue download worker", exception)
@@ -237,9 +310,11 @@ class DownloadHelper @Inject constructor(
     /**
      * Enqueues an update for download & install
      * @param update [Update] to download
+     * @param queuePosition Its place in the queue, reserved with [reserveQueuePositions], or
+     *   null for the end of the queue
      */
-    suspend fun enqueueUpdate(update: Update) {
-        enqueue(Download.fromUpdate(update))
+    suspend fun enqueueUpdate(update: Update, queuePosition: Long? = null) {
+        enqueue(Download.fromUpdate(update), queuePosition)
     }
 
     /**
@@ -272,7 +347,8 @@ class DownloadHelper @Inject constructor(
      * A genuinely newer version, or a previously failed/cancelled download whose files are
      * gone, falls through and is (re)enqueued.
      */
-    private suspend fun enqueue(download: Download) {
+    private suspend fun enqueue(download: Download, queuePosition: Long? = null) {
+        clearFailure(download.packageName)
         val existing = getDownload(download.packageName)
         if (existing != null && existing.versionCode == download.versionCode) {
             if (existing.canInstall(context)) {
@@ -290,7 +366,9 @@ class DownloadHelper @Inject constructor(
                 return
             }
         }
-        downloadDao.insert(download)
+        downloadDao.insert(
+            download.copy(queuePosition = queuePosition ?: queuePositions.reserve(1))
+        )
     }
 
     suspend fun installPending(packageName: String): Boolean {
@@ -303,6 +381,7 @@ class DownloadHelper @Inject constructor(
             return false
         }
         Log.i(TAG, "Re-triggering install for $packageName")
+        clearFailure(packageName)
         NotificationUtil.clearAppNotification(context, packageName)
         return runCatching {
             appInstaller.getPreferredInstaller(notifyOnFallback = true).install(existing)
@@ -310,6 +389,32 @@ class DownloadHelper @Inject constructor(
         }.getOrElse {
             Log.e(TAG, "Failed to install $packageName", it)
             false
+        }
+    }
+
+    private var installAllJob: Job? = null
+
+    /**
+     * Installs downloads awaiting the user's confirmation one after another: the next install is
+     * only started once the previous one reported back, so the system shows a single
+     * confirmation at a time. Stops at the first failure, which includes the user declining.
+     */
+    fun installAllPending(packageNames: List<String>) {
+        installAllJob?.cancel()
+        installAllJob = AuroraApp.scope.launch {
+            for (packageName in packageNames) {
+                val outcome = async(start = CoroutineStart.UNDISPATCHED) {
+                    AuroraApp.events.installerEvent.first {
+                        it.packageName == packageName &&
+                            (it is InstallerEvent.Installed || it is InstallerEvent.Failed)
+                    }
+                }
+                if (!installPending(packageName)) {
+                    outcome.cancel()
+                    continue
+                }
+                if (outcome.await() is InstallerEvent.Failed) break
+            }
         }
     }
 
@@ -333,7 +438,9 @@ class DownloadHelper @Inject constructor(
             return
         }
         Log.i(TAG, "Retrying download for $packageName")
-        downloadDao.updateStatus(packageName, DownloadStatus.QUEUED)
+        clearFailure(packageName)
+        // Enqueued again, so it queues up behind the downloads enqueued meanwhile
+        downloadDao.requeue(packageName, queuePositions.reserve(1))
     }
 
     /**
@@ -393,15 +500,29 @@ class DownloadHelper @Inject constructor(
      */
     suspend fun cancelAll(updatesOnly: Boolean = false) {
         // Cancel queued/completed downloads first to avoid triggering re-download and to give
-        // the user immediate feedback for items that already finished downloading. The actual
-        // OS-level install for COMPLETED entries is wrapped in NonCancellable inside the
-        // worker and cannot be aborted — if it succeeds, the update row is removed via
-        // InstallerEvent.Installed; if it fails, the user can re-trigger an update.
-        val cancellableStatuses = setOf(DownloadStatus.QUEUED, DownloadStatus.COMPLETED)
+        // the user immediate feedback for items that already finished downloading.
+        //
+        // INSTALLING rows are cancelled as well: the worker has long finished with them, so
+        // cancelling its work does nothing, and a session whose result never arrives (e.g. a
+        // confirmation prompt that could not be shown) would otherwise keep the row - and the
+        // "Cancel all" action - stuck forever. Abandoning the session ends a pending
+        // confirmation; an install the system is already finishing still reports back through
+        // InstallerEvent.Installed. The downloaded files are kept, so updating again only
+        // re-verifies them instead of downloading everything again.
+        val cancellableStatuses = setOf(
+            DownloadStatus.QUEUED,
+            DownloadStatus.COMPLETED,
+            DownloadStatus.INSTALLING
+        )
         downloadDao.downloads().firstOrNull()
             ?.filter { it.status in cancellableStatuses }
             ?.filter { if (updatesOnly) it.isInstalled else true }
             ?.forEach {
+                if (it.status == DownloadStatus.INSTALLING) {
+                    runCatching {
+                        appInstaller.getPreferredInstaller().cancelInstall(it.packageName)
+                    }
+                }
                 downloadDao.updateStatus(it.packageName, DownloadStatus.CANCELLED)
             }
 

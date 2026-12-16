@@ -25,6 +25,7 @@ import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import com.aurora.extensions.readableWithDpad
 import com.aurora.gplayapi.model.App
 import com.aurora.store.R
 import com.aurora.store.compose.composable.SectionHeader
@@ -48,6 +49,8 @@ fun Changelog(changelog: String) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(dimensionResource(R.dimen.radius_small)))
+                // A long changelog would otherwise scroll past unread on the D-pad
+                .then(if (changelog.isNotBlank()) Modifier.readableWithDpad() else Modifier)
                 .background(color = MaterialTheme.colorScheme.secondaryContainer)
                 .padding(
                     horizontal = dimensionResource(R.dimen.spacing_medium),

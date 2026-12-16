@@ -19,6 +19,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.aurora.extensions.TAG
+import com.aurora.extensions.sortedByLabel
 import com.aurora.store.AuroraApp
 import com.aurora.store.BuildConfig
 import com.aurora.store.data.event.BusEvent
@@ -27,6 +28,7 @@ import com.aurora.store.data.model.BuildType
 import com.aurora.store.data.model.UpdateMode
 import com.aurora.store.data.room.update.IgnoredUpdate
 import com.aurora.store.data.room.update.IgnoredUpdateDao
+import com.aurora.store.data.room.update.Update
 import com.aurora.store.data.room.update.UpdateDao
 import com.aurora.store.data.room.update.isIgnoredBy
 import com.aurora.store.data.work.UpdateWorker
@@ -36,13 +38,16 @@ import com.aurora.store.util.Preferences.PREFERENCES_UPDATES_RESTRICTIONS_BATTER
 import com.aurora.store.util.Preferences.PREFERENCES_UPDATES_RESTRICTIONS_IDLE
 import com.aurora.store.util.Preferences.PREFERENCES_UPDATES_RESTRICTIONS_METERED
 import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_CHECK_INTERVAL
+import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.UUID
 import java.util.concurrent.TimeUnit.HOURS
 import java.util.concurrent.TimeUnit.MINUTES
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -56,6 +61,8 @@ import kotlinx.coroutines.launch
 class UpdateHelper @Inject constructor(
     private val updateDao: UpdateDao,
     private val ignoredUpdateDao: IgnoredUpdateDao,
+    // Lazy: Play is only asked once an install finished, never while the app starts
+    private val updateDetails: Lazy<UpdateDetails>,
     @ApplicationContext private val context: Context
 ) {
 
@@ -102,6 +109,7 @@ class UpdateHelper @Inject constructor(
 
     private val filteredUpdates = updateDao.updates()
         .map { list -> if (!isExtendedUpdateEnabled) list.filter { it.hasValidCert } else list }
+        .map { list -> list.sortedByLabel { it.displayName } }
 
     /**
      * Updates surfaced to the UI / notifications. Updates muted by the user via
@@ -115,7 +123,7 @@ class UpdateHelper @Inject constructor(
 
     /**
      * Updates that the user has chosen to ignore (all-future or version-specific) and
-     * which currently have a row in the `update` table. Used to render the "Ignored"
+     * which currently have a row in the `update` table. Used to render the "Excluded"
      * footer section on the Updates screen.
      */
     val ignoredUpdates = combine(
@@ -126,34 +134,67 @@ class UpdateHelper @Inject constructor(
         list.filter { it.isIgnoredBy(byPkg) }
     }.stateIn(AuroraApp.scope, SharingStarted.WhileSubscribed(), emptyList())
 
-    val isCheckingUpdates = WorkManager.getInstance(context)
-        .getWorkInfosForUniqueWorkFlow(EXPEDITED_UPDATE_WORKER)
-        .map { list -> list.any { it.state == WorkInfo.State.RUNNING } }
+    /** The states of the expedited and the periodic checks for updates */
+    private val checkStates = combine(
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(EXPEDITED_UPDATE_WORKER),
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(UPDATE_WORKER)
+    ) { expedited, periodic -> (expedited + periodic).map { it.state } }
+
+    val isCheckingUpdates = checkStates
+        .map { states -> states.any { it == WorkInfo.State.RUNNING } }
         .stateIn(AuroraApp.scope, SharingStarted.WhileSubscribed(), false)
 
     /**
      * Deletes invalid updates from database and starts observing events
      */
     fun init() {
+        // Listen first, so an install finishing while the stale rows are being checked is seen
+        observeUpdates()
         AuroraApp.scope.launch {
             deleteInvalidUpdates()
-        }.invokeOnCompletion {
-            observeUpdates()
         }
     }
 
     private fun observeUpdates() {
-        AuroraApp.events.installerEvent.onEach {
-            when (it) {
-                is InstallerEvent.Installed -> deleteUpdate(it.packageName)
-                is InstallerEvent.Uninstalled -> deleteUpdate(it.packageName)
-                else -> {}
+        AuroraApp.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            AuroraApp.events.installerEvent.collect {
+                when (it) {
+                    // Asking Play takes a moment; the next install event must not wait for it
+                    is InstallerEvent.Installed -> AuroraApp.scope.launch {
+                        settleUpdateOnInstall(
+                            packageName = it.packageName,
+                            installedVersionCode = PackageUtil.getInstalledVersionCode(
+                                context,
+                                it.packageName
+                            ),
+                            updateOf = { packageName -> updateDao.getUpdate(packageName) },
+                            newestOf = { update -> updateDetails.get().lookUpNewest(update) },
+                            replace = { update -> updateDao.insertAll(listOf(update)) },
+                            delete = { packageName -> deleteUpdate(packageName) }
+                        )
+                    }
+
+                    is InstallerEvent.Uninstalled -> deleteUpdate(it.packageName)
+                    else -> {}
+                }
             }
-        }.launchIn(AuroraApp.scope)
+        }
 
         AuroraApp.events.busEvent.onEach {
             if (it is BusEvent.Blacklisted) deleteUpdate(it.packageName)
         }.launchIn(AuroraApp.scope)
+    }
+
+    /**
+     * Checks for updates now, unless a check is running already, which then just keeps running,
+     * see [shouldStartUpdateCheck]. Runs whenever the Updates screen is opened and on a refresh.
+     */
+    suspend fun checkUpdatesUnlessRunning() {
+        if (shouldStartUpdateCheck(checkStates.first())) {
+            checkUpdatesNow()
+        } else {
+            Log.i(TAG, "Checking for updates already")
+        }
     }
 
     /**
@@ -281,3 +322,35 @@ class UpdateHelper @Inject constructor(
         }
     }
 }
+
+/**
+ * Settles the update row of [packageName] once a version of it got installed. A version older than
+ * the listed update, e.g. one the user picked by its version code, keeps the row, so the newer
+ * version stays offered without another check for updates.
+ *
+ * Reaching the row's version drops the row only if Play has nothing newer by now ([newestOf]),
+ * otherwise the newer version takes the row's place. The row may be older than the versions the
+ * version picker lists: installing one of those dropped the row, and the app came back with its
+ * newest version only at the next check for updates.
+ */
+internal suspend fun settleUpdateOnInstall(
+    packageName: String,
+    installedVersionCode: Long,
+    updateOf: suspend (String) -> Update?,
+    newestOf: suspend (Update) -> Update,
+    replace: suspend (Update) -> Unit,
+    delete: suspend (String) -> Unit
+) {
+    val update = updateOf(packageName) ?: return
+    if (installedVersionCode < update.versionCode) return
+    val newest = newestOf(update)
+    if (newest.versionCode > installedVersionCode) replace(newest) else delete(packageName)
+}
+
+/**
+ * Whether a check for updates starts, given the [states] of the expedited and the periodic
+ * checks: not while one of them runs, so there are never two at once. A check waiting to retry
+ * after a failure is replaced by the new one.
+ */
+internal fun shouldStartUpdateCheck(states: List<WorkInfo.State>): Boolean =
+    states.none { it == WorkInfo.State.RUNNING }

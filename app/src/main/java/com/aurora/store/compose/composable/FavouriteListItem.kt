@@ -124,6 +124,7 @@ fun FavouriteListItem(
                     )
                 }
             },
+            trailingIsAction = true,
             trailing = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

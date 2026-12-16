@@ -14,30 +14,36 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import com.aurora.extensions.disabledLook
 import com.aurora.extensions.isWindowCompact
+import com.aurora.extensions.lookingDisabled
 import com.aurora.store.R
+import com.aurora.store.compose.composable.ActionLabel
+import com.aurora.store.compose.navigation.focusReturnTarget
 import com.aurora.store.compose.preview.ThemePreviewProvider
 
 /**
  * Composable to display primary and secondary actions available for the app, supposed to be used
  * as a part of the Column with proper vertical arrangement spacing in the AppDetailsScreen.
+ * Keep calling it in one place while the state of the app changes and pass new labels: the
+ * buttons then stay where they are, and with them D-pad focus.
  * @param primaryActionDisplayName Name of the primary action
  * @param secondaryActionDisplayName Name of the secondary action
  * @param isPrimaryActionEnabled Whether the primary action is enabled
  * @param isSecondaryActionEnabled Whether the secondary action is enabled
  * @param onPrimaryAction Callback when the primary action is clicked
  * @param onSecondaryAction Callback when the secondary action is clicked
+ * @param primaryActionModifier Modifier for the primary action's button
  * @param windowAdaptiveInfo Adaptive window information
  */
 @Composable
@@ -48,6 +54,7 @@ fun Actions(
     isSecondaryActionEnabled: Boolean = true,
     onPrimaryAction: () -> Unit = {},
     onSecondaryAction: () -> Unit = {},
+    primaryActionModifier: Modifier = Modifier,
     windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfoV2()
 ) {
     Row(
@@ -61,31 +68,34 @@ fun Actions(
             else -> Modifier.widthIn(min = dimensionResource(R.dimen.width_button))
         }
 
+        // Disabled actions stay D-pad targets, see disabledLook
+        val secondaryColors = ButtonDefaults.filledTonalButtonColors()
         FilledTonalButton(
-            modifier = buttonWidthModifier,
-            onClick = onSecondaryAction,
-            enabled = isSecondaryActionEnabled
+            modifier = buttonWidthModifier
+                .focusReturnTarget(SECONDARY)
+                .disabledLook(isSecondaryActionEnabled),
+            onClick = { if (isSecondaryActionEnabled) onSecondaryAction() },
+            colors = secondaryColors.lookingDisabled(!isSecondaryActionEnabled)
         ) {
-            Text(
-                text = secondaryActionDisplayName,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            ActionLabel(secondaryActionDisplayName)
         }
 
+        val primaryColors = ButtonDefaults.buttonColors()
         Button(
-            modifier = buttonWidthModifier,
-            onClick = onPrimaryAction,
-            enabled = isPrimaryActionEnabled
+            modifier = buttonWidthModifier
+                .then(primaryActionModifier)
+                .focusReturnTarget(PRIMARY)
+                .disabledLook(isPrimaryActionEnabled),
+            onClick = { if (isPrimaryActionEnabled) onPrimaryAction() },
+            colors = primaryColors.lookingDisabled(!isPrimaryActionEnabled)
         ) {
-            Text(
-                text = primaryActionDisplayName,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            ActionLabel(primaryActionDisplayName)
         }
     }
 }
+
+private const val PRIMARY = "primary"
+private const val SECONDARY = "secondary"
 
 @PreviewWrapper(ThemePreviewProvider::class)
 @Preview(showBackground = true)

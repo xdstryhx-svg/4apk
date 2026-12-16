@@ -25,7 +25,6 @@ import com.aurora.store.compose.composable.TopAppBar
 import com.aurora.store.compose.composable.app.LargeAppListItem
 import com.aurora.store.compose.navigation.Destination
 import com.aurora.store.viewmodel.browse.ExpandedStreamBrowseViewModel
-import kotlin.uuid.Uuid
 
 @Composable
 fun ExpandedStreamBrowseScreen(
@@ -74,10 +73,10 @@ fun ExpandedStreamBrowseScreen(
                             .fillMaxSize()
                             .padding(paddingValues)
                     ) {
-                        items(
-                            count = apps.itemCount,
-                            key = { Uuid.random().toString() }
-                        ) { index ->
+                        // Positional keys: the server may send an app twice, and
+                        // random keys recreated every row whenever a page loaded,
+                        // which threw D-pad focus back to the top
+                        items(count = apps.itemCount) { index ->
                             apps[index]?.let { app ->
                                 LargeAppListItem(
                                     app = app,

@@ -52,6 +52,7 @@ fun SearchSuggestionListItem(
                 modifier = Modifier.requiredSize(dimensionResource(R.dimen.icon_size_default))
             )
         },
+        trailingIsAction = true,
         trailing = {
             IconButton(onClick = { onAction(searchSuggestion.title) }) {
                 Icon(

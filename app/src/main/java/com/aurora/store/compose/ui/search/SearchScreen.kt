@@ -7,6 +7,7 @@
 package com.aurora.store.compose.ui.search
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -22,7 +25,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material3.AppBarWithSearch
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExpandedDockedSearchBar
@@ -30,11 +32,15 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SearchBar
 import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.SearchBarValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
+import androidx.compose.material3.adaptive.layout.rememberPaneExpansionState
+import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
 import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.material3.rememberSearchBarState
@@ -47,10 +53,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
@@ -59,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewScreenSizes
 import androidx.compose.ui.tooling.preview.PreviewWrapper
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -74,14 +86,20 @@ import com.aurora.store.compose.composable.Placeholder
 import com.aurora.store.compose.composable.ScrollHint
 import com.aurora.store.compose.composable.SearchSuggestionListItem
 import com.aurora.store.compose.composable.app.LargeAppListItem
+import com.aurora.store.compose.composable.leadingSearchIcon
+import com.aurora.store.compose.composable.rememberSearchFieldIcons
+import com.aurora.store.compose.composable.searchFieldFocus
+import com.aurora.store.compose.composable.trailingSearchIcon
+import com.aurora.store.compose.composition.LocalUI
+import com.aurora.store.compose.composition.UI
 import com.aurora.store.compose.navigation.Destination
+import com.aurora.store.compose.navigation.FocusArea
 import com.aurora.store.compose.preview.AppPreviewProvider
 import com.aurora.store.compose.preview.ThemePreviewProvider
 import com.aurora.store.compose.ui.details.AppDetailsScreen
 import com.aurora.store.data.model.SearchFilter
 import com.aurora.store.viewmodel.search.SearchViewModel
 import kotlin.random.Random
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -125,7 +143,26 @@ private fun ScreenContent(
     var isSearching by rememberSaveable { mutableStateOf(false) }
 
     val scaffoldNavigator = rememberListDetailPaneScaffoldNavigator<String>()
+    val showsDetails = scaffoldNavigator.currentDestination?.contentKey != null
+    // On a TV the results take the full width until an app is picked. Beside the empty details
+    // pane they had a third of the screen, which cut off the filters. Only the width of the panes
+    // changes: with one pane instead of two, the results were laid out anew and gave up focus.
+    val isTv = LocalUI.current == UI.TV
+    val paneExpansionState = rememberPaneExpansionState(scaffoldNavigator.scaffoldValue)
+    LaunchedEffect(isTv, showsDetails, paneExpansionState) {
+        if (!isTv) return@LaunchedEffect
+        if (showsDetails) {
+            paneExpansionState.clear()
+        } else {
+            paneExpansionState.setFirstPaneProportion(1f)
+        }
+    }
     val coroutineScope = rememberCoroutineScope()
+    val filtersFocusRequester = remember { FocusRequester() }
+    // The list and the details as a whole: focus requested there enters them the way their area
+    // rules (see FocusArea)
+    val listFocusRequester = remember { FocusRequester() }
+    val detailFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(key1 = textFieldState) {
         snapshotFlow { textFieldState.text.toString() }
@@ -133,8 +170,18 @@ private fun ScreenContent(
     }
 
     fun showDetailPane(packageName: String) {
+        // Focus enters the details, which take it to their main action (see FocusArea), once
+        // they show. The scaffold moves it there only when its pane changes: not when the
+        // details of the same app show again, e.g. after Back on a TV, nor for the app they
+        // already show.
         coroutineScope.launch {
-            scaffoldNavigator.navigateTo(ListDetailPaneScaffoldRole.Detail, packageName)
+            if (scaffoldNavigator.currentDestination?.contentKey != packageName) {
+                scaffoldNavigator.navigateTo(ListDetailPaneScaffoldRole.Detail, packageName)
+            }
+            repeat(DETAILS_FOCUS_ATTEMPTS) {
+                withFrameNanos { }
+                if (detailFocusRequester.requestFocus()) return@launch
+            }
         }
     }
 
@@ -150,15 +197,30 @@ private fun ScreenContent(
 
     @Composable
     fun SearchBar() {
+        val icons = rememberSearchFieldIcons()
         val inputField = @Composable {
             SearchBarDefaults.InputField(
-                // Only allow focus while expanded. Otherwise the collapsed field
-                // grabs focus whenever it is restored (returning from details,
-                // dismissing the popup on Android 8, ...) and the search bar
-                // reopens on its own. Tapping still expands via click detection.
-                modifier = Modifier.focusProperties {
-                    canFocus = searchBarState.targetValue == SearchBarValue.Expanded
-                },
+                // As wide as the bar, also once expanded over the suggestions
+                modifier = Modifier.fillMaxWidth().searchFieldFocus(
+                    searchBarState = searchBarState,
+                    icons = icons,
+                    text = textFieldState,
+                    downTarget = filtersFocusRequester,
+                    // Without suggestions below the field, down goes on to the filters. The
+                    // expanded field lies in a popup above them, so close it first.
+                    onLeaveDownward = if (suggestions.isEmpty()) {
+                        {
+                            coroutineScope.launch {
+                                searchBarState.animateToCollapsed()
+                                withFrameNanos { }
+                                withFrameNanos { }
+                                filtersFocusRequester.requestFocus(FocusDirection.Enter)
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                ),
                 searchBarState = searchBarState,
                 textFieldState = textFieldState,
                 onSearch = { query -> onRequestSearch(query) },
@@ -170,7 +232,10 @@ private fun ScreenContent(
                     )
                 },
                 leadingIcon = {
-                    IconButton(onClick = { activity?.onBackPressedDispatcher?.onBackPressed() }) {
+                    IconButton(
+                        modifier = Modifier.leadingSearchIcon(icons),
+                        onClick = { activity?.onBackPressedDispatcher?.onBackPressed() }
+                    ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_arrow_back),
                             contentDescription = stringResource(R.string.action_back)
@@ -179,7 +244,14 @@ private fun ScreenContent(
                 },
                 trailingIcon = {
                     if (textFieldState.text.isNotBlank()) {
-                        IconButton(onClick = { textFieldState.clearText() }) {
+                        IconButton(
+                            modifier = Modifier.trailingSearchIcon(icons),
+                            onClick = {
+                                textFieldState.clearText()
+                                // The button disappears with the text
+                                icons.focusField()
+                            }
+                        ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_cancel),
                                 contentDescription = stringResource(R.string.action_clear)
@@ -190,14 +262,29 @@ private fun ScreenContent(
             )
         }
 
-        AppBarWithSearch(
+        // Starts where the filters and results start, and takes the width there is: the
+        // app bar's search bar sat centred with at most 720 dp, so it moved between the middle
+        // and the left as the preview beside the results opened and closed
+        var barWidth by remember { mutableStateOf(0.dp) }
+        val density = LocalDensity.current
+        SearchBar(
             state = searchBarState,
             inputField = inputField,
-            colors = SearchBarDefaults.appBarWithSearchColors(
-                appBarContainerColor = Color.Transparent
-            )
+            modifier = Modifier
+                .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                .padding(
+                    horizontal = dimensionResource(R.dimen.spacing_medium),
+                    vertical = dimensionResource(R.dimen.spacing_xsmall)
+                )
+                .fillMaxWidth()
+                .onSizeChanged { barWidth = with(density) { it.width.toDp() } }
         )
-        ExpandedDockedSearchBar(state = searchBarState, inputField = inputField) {
+        // Expanded over the suggestions, as wide as the bar it opens from
+        ExpandedDockedSearchBar(
+            state = searchBarState,
+            inputField = inputField,
+            modifier = if (barWidth > 0.dp) Modifier.width(barWidth) else Modifier
+        ) {
             suggestions.forEach { suggestion ->
                 SearchSuggestionListItem(
                     searchSuggestion = suggestion,
@@ -219,8 +306,10 @@ private fun ScreenContent(
                     .fillMaxSize()
                     .padding(vertical = dimensionResource(R.dimen.spacing_medium))
             ) {
+                // Always usable: a filter picked before searching applies to the results then.
+                // Disabled until a search, the filters couldn't be reached with a D-pad at all.
                 FilterHeader(
-                    isEnabled = isSearching && results.loadState.refresh is LoadState.NotLoading,
+                    modifier = Modifier.focusRequester(filtersFocusRequester),
                     isAnonymous = isAnonymous,
                     onFilter = onFilter
                 )
@@ -250,12 +339,15 @@ private fun ScreenContent(
                             Box(modifier = Modifier.fillMaxSize()) {
                                 LazyColumn(
                                     state = listState,
-                                    modifier = Modifier.fillMaxSize()
+                                    // Coming down from the filters, back on the result left from
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .focusRestorer()
                                 ) {
-                                    items(
-                                        count = results.itemCount,
-                                        key = { Uuid.random().toString() }
-                                    ) { index ->
+                                    // Positional keys: the server may send an app twice, and
+                                    // random keys recreated every row whenever a page loaded,
+                                    // which threw D-pad focus back to the top
+                                    items(count = results.itemCount) { index ->
                                         results[index]?.let { app ->
                                             LargeAppListItem(
                                                 app = app,
@@ -290,7 +382,8 @@ private fun ScreenContent(
                                 onNavigateTo(destination)
                             }
                         },
-                        forceSinglePane = true
+                        forceSinglePane = true,
+                        listFocusRequester = listFocusRequester
                     )
                 }
 
@@ -306,15 +399,43 @@ private fun ScreenContent(
         }
     }
 
+    // On a TV, Back closes the details, and focus returns to the result they were opened from
+    // (see FocusReturn). Beside the list, the details count as part of the same view, so Back
+    // left the search and its results instead.
+    BackHandler(enabled = isTv && showsDetails) {
+        // Widen first, so the empty details pane doesn't show for a moment
+        paneExpansionState.setFirstPaneProportion(1f)
+        coroutineScope.launch {
+            while (scaffoldNavigator.currentDestination?.contentKey != null &&
+                scaffoldNavigator.canNavigateBack(BackNavigationBehavior.PopLatest)
+            ) {
+                scaffoldNavigator.navigateBack(BackNavigationBehavior.PopLatest)
+            }
+        }
+    }
+
     NavigableListDetailPaneScaffold(
         navigator = scaffoldNavigator,
-        listPane = { AnimatedPane { ListPane() } },
-        detailPane = { AnimatedPane { DetailPane() } }
+        // The scaffold moves focus into the list when the details close, by default onto its
+        // first element, the search field. As an area, the list takes focus back to the result
+        // the details were opened from, as left from the details does (see FocusArea).
+        listPane = {
+            AnimatedPane {
+                FocusArea(key = "results", modifier = Modifier.focusRequester(listFocusRequester)) {
+                    ListPane()
+                }
+            }
+        },
+        detailPane = {
+            AnimatedPane(modifier = Modifier.focusRequester(detailFocusRequester)) { DetailPane() }
+        },
+        paneExpansionState = paneExpansionState
     )
 }
 
 @Composable
 private fun FilterHeader(
+    modifier: Modifier = Modifier,
     isAnonymous: Boolean = true,
     isEnabled: Boolean = true,
     onFilter: (filter: SearchFilter) -> Unit
@@ -413,7 +534,9 @@ private fun FilterHeader(
     }
 
     LazyRow(
-        modifier = Modifier
+        modifier = modifier
+            // Back on the filter picked last, e.g. coming up from the results
+            .focusRestorer()
             .fillMaxWidth()
             .padding(horizontal = dimensionResource(R.dimen.spacing_medium)),
         horizontalArrangement = Arrangement.spacedBy(dimensionResource(R.dimen.spacing_medium))
@@ -452,3 +575,5 @@ private fun SearchScreenPreview(@PreviewParameter(AppPreviewProvider::class) app
     val results = MutableStateFlow(PagingData.from(apps)).collectAsLazyPagingItems()
     ScreenContent(results = results)
 }
+
+private const val DETAILS_FOCUS_ATTEMPTS = 10

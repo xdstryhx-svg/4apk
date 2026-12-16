@@ -48,25 +48,29 @@ class AMInstaller @Inject constructor(
             Log.i(TAG, "${download.packageName} already queued")
         } else {
             Log.i(TAG, "Received AM install request for ${download.packageName}")
-            val fileList = mutableListOf<File>()
+            preparing(download.packageName) { preparation ->
+                val fileList = mutableListOf<File>()
 
-            download.sharedLibs.forEach {
-                // Shared library packages cannot be updated
-                if (!isSharedLibraryInstalled(context, it.packageName, it.versionCode)) {
-                    fileList.addAll(
-                        getFiles(
-                            download.packageName,
-                            download.versionCode,
-                            it.packageName
+                download.sharedLibs.forEach {
+                    // Shared library packages cannot be updated
+                    if (!isSharedLibraryInstalled(context, it.packageName, it.versionCode)) {
+                        fileList.addAll(
+                            getFiles(
+                                download.packageName,
+                                download.versionCode,
+                                it.packageName
+                            )
                         )
-                    )
+                    }
                 }
+
+                val zipFile =
+                    PathUtil.getZipFile(context, download.packageName, download.versionCode)
+                fileList.add(zip(getFiles(download.packageName, download.versionCode), zipFile))
+
+                // Hand over to App Manager, unless cancelled while packing the splits
+                handOver(preparation) { install(fileList) }
             }
-
-            val zipFile = PathUtil.getZipFile(context, download.packageName, download.versionCode)
-            fileList.add(zip(getFiles(download.packageName, download.versionCode), zipFile))
-
-            install(fileList)
         }
     }
 
