@@ -26,6 +26,7 @@ import com.aurora.store.R
 import com.aurora.store.data.installer.base.IInstaller
 import com.aurora.store.data.model.Installer
 import com.aurora.store.data.model.InstallerInfo
+import com.aurora.store.util.ManifestUtil
 import com.aurora.store.util.PackageUtil
 import com.aurora.store.util.PackageUtil.hasMicroGCompanion
 import com.aurora.store.util.Preferences
@@ -115,6 +116,12 @@ class AppInstaller @Inject constructor(
                     if (context.packageManager.getUpdateOwnerPackageNameCompat(packageName) !=
                         BuildConfig.APPLICATION_ID
                     ) {
+                        return false
+                    }
+
+                    // Android reads the target SDK by attribute name; without it every update
+                    // is confirmed
+                    if (!ManifestUtil.hasSessionReadableTargetSdk(context, packageName)) {
                         return false
                     }
 

@@ -115,6 +115,18 @@ class SessionInstaller @Inject constructor(
 
     companion object {
 
+        /**
+         * Sessions abandoned on purpose (user cancelled). The system still reports them as
+         * STATUS_FAILURE_ABORTED, which must not surface as a failed install.
+         */
+        private val abandonedSessions: MutableSet<Int> =
+            Collections.newSetFromMap(ConcurrentHashMap<Int, Boolean>())
+
+        /**
+         * Returns `true` (once) if [sessionId] was abandoned by Aurora itself.
+         */
+        fun consumeAbandoned(sessionId: Int): Boolean = abandonedSessions.remove(sessionId)
+
         val installerInfo: InstallerInfo
             get() = InstallerInfo(
                 id = 0,
@@ -140,45 +152,58 @@ class SessionInstaller @Inject constructor(
             commitInstall(sessionSet.first())
         } else {
             Log.i(TAG, "Received session install request for ${download.packageName}")
-            val sessionInfoSet = mutableSetOf<SessionInfo>()
+            preparing(download.packageName) { preparation ->
+                val sessionInfoSet = mutableSetOf<SessionInfo>()
 
-            download.sharedLibs.forEach {
-                // Shared library packages cannot be updated
-                if (!isSharedLibraryInstalled(context, it.packageName, it.versionCode)) {
-                    stageInstall(
-                        download.packageName,
-                        download.versionCode,
-                        it.packageName
-                    )?.let { sessionID ->
-                        sessionInfoSet.add(SessionInfo(sessionID, it.packageName, it.versionCode))
+                download.sharedLibs.forEach {
+                    // Shared library packages cannot be updated
+                    if (!isSharedLibraryInstalled(context, it.packageName, it.versionCode)) {
+                        stageInstall(
+                            download.packageName,
+                            download.versionCode,
+                            it.packageName
+                        )?.let { sessionID ->
+                            sessionInfoSet.add(
+                                SessionInfo(sessionID, it.packageName, it.versionCode)
+                            )
+                        }
+                    }
+                }
+
+                stageInstall(download.packageName, download.versionCode)?.let { sessionID ->
+                    sessionInfoSet.add(
+                        SessionInfo(
+                            sessionID,
+                            download.packageName,
+                            download.versionCode,
+                            download.displayName
+                        )
+                    )
+                }
+
+                // Enqueue and trigger installation, unless cancelled while writing the splits
+                val handedOver = handOver(preparation) {
+                    enqueuedSessions.add(sessionInfoSet)
+                    commitInstall(sessionInfoSet.first())
+                }
+                if (!handedOver) {
+                    sessionInfoSet.forEach {
+                        runCatching { packageInstaller.abandonSession(it.sessionId) }
                     }
                 }
             }
-
-            stageInstall(download.packageName, download.versionCode)?.let { sessionID ->
-                sessionInfoSet.add(
-                    SessionInfo(
-                        sessionID,
-                        download.packageName,
-                        download.versionCode,
-                        download.displayName
-                    )
-                )
-            }
-
-            // Enqueue and trigger installation
-            enqueuedSessions.add(sessionInfoSet)
-            commitInstall(sessionInfoSet.first())
         }
     }
 
-    override fun cancelInstall(packageName: String) {
+    override fun cancelHandedOver(packageName: String) {
         val sessionSet = enqueuedSessions
             .find { set -> set.any { it.packageName == packageName } } ?: return
 
         Log.i(TAG, "Abandoning staged session(s) for $packageName")
         sessionSet.forEach {
+            if (it.sessionId in committedSessions) abandonedSessions.add(it.sessionId)
             runCatching { packageInstaller.abandonSession(it.sessionId) }
+                .onFailure { _ -> abandonedSessions.remove(it.sessionId) }
             committedSessions.remove(it.sessionId)
         }
         enqueuedSessions.remove(sessionSet)
@@ -271,7 +296,13 @@ class SessionInstaller @Inject constructor(
             val existingSessionInfo = packageInstaller.getSessionInfo(sessionInfo.sessionId)
             if (existingSessionInfo == null) {
                 Log.e(TAG, "Session ${sessionInfo.sessionId} is no longer valid.")
-                return removeFromInstallQueue(sessionInfo.packageName)
+                removeFromInstallQueue(sessionInfo.packageName)
+                // Report it, otherwise the download stays INSTALLING with nothing left to finish it
+                return postError(
+                    sessionInfo.packageName,
+                    context.getString(R.string.installer_status_failure),
+                    "Session ${sessionInfo.sessionId} is no longer valid"
+                )
             }
 
             commitSession(sessionInfo)
@@ -291,6 +322,8 @@ class SessionInstaller @Inject constructor(
         } catch (e: Exception) {
             committedSessions.remove(sessionInfo.sessionId)
             Log.e(TAG, "Error committing session: ${e.message}")
+            // Without a result the download would stay INSTALLING with no way to recover it
+            postError(sessionInfo.packageName, e.localizedMessage, e.stackTraceToString())
         } finally {
             removeFromInstallQueue(sessionInfo.packageName)
         }

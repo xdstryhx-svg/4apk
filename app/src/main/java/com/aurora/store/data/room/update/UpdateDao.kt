@@ -21,6 +21,9 @@ interface UpdateDao {
     @Query("SELECT * FROM `update` ORDER BY displayName ASC")
     fun updates(): Flow<List<Update>>
 
+    @Query("SELECT * FROM `update` WHERE packageName = :packageName")
+    suspend fun getUpdate(packageName: String): Update?
+
     @Query("DELETE FROM `update` WHERE packageName = :packageName")
     suspend fun delete(packageName: String)
 

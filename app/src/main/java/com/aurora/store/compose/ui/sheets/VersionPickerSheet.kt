@@ -37,13 +37,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aurora.store.R
+import com.aurora.store.data.installer.base.isDowngrade
 import com.aurora.store.data.model.VersionEntry
 import com.aurora.store.data.model.formatExodusDate
 
 /**
  * Bottom sheet that lists the versions known to Exodus for an app. Selecting one hands its version
  * code back to the manual download screen; the list scrolls internally so long histories stay
- * manageable.
+ * manageable. Versions older than the [installedVersionCode] say that Android won't install them
+ * as they are; they can still be picked, to save their files.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,7 +53,8 @@ fun VersionPickerSheet(
     versions: List<VersionEntry>,
     loading: Boolean,
     onSelect: (VersionEntry) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    installedVersionCode: Long? = null
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -105,7 +108,11 @@ fun VersionPickerSheet(
                     // Positional keys: Exodus can hold more than one report per version code
                     itemsIndexed(items = versions) { index, entry ->
                         if (index > 0) HorizontalDivider()
-                        VersionRow(entry = entry, onClick = { onSelect(entry) })
+                        VersionRow(
+                            entry = entry,
+                            isDowngrade = isDowngrade(entry.versionCode, installedVersionCode),
+                            onClick = { onSelect(entry) }
+                        )
                     }
                 }
             }
@@ -142,7 +149,7 @@ private fun AvailabilityWarning(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun VersionRow(entry: VersionEntry, onClick: () -> Unit) {
+private fun VersionRow(entry: VersionEntry, isDowngrade: Boolean, onClick: () -> Unit) {
     val title = if (entry.version.isBlank()) {
         entry.versionCode.toString()
     } else {
@@ -170,6 +177,13 @@ private fun VersionRow(entry: VersionEntry, onClick: () -> Unit) {
                 text = formatExodusDate(entry.date),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (isDowngrade) {
+            Text(
+                text = stringResource(R.string.manual_download_older_version),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
             )
         }
     }

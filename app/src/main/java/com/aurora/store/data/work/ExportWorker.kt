@@ -22,20 +22,20 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.aurora.extensions.isNAndAbove
 import com.aurora.extensions.isQAndAbove
 import com.aurora.store.data.room.download.Download
 import com.aurora.store.data.room.download.DownloadDao
 import com.aurora.store.util.NotificationUtil
 import com.aurora.store.util.PathUtil
+import com.aurora.store.util.createInDownloads
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
-import java.util.zip.Deflater
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 /**
- * An expedited worker to export downloaded apps to a user-chosen URI as a zip bundle.
+ * An expedited worker to export downloaded apps to a user-chosen URI as a zip bundle, or to the
+ * Download folder in the form [saveFormatOf] picks.
  */
 @HiltWorker
 class ExportWorker @AssistedInject constructor(
@@ -51,24 +51,44 @@ class ExportWorker @AssistedInject constructor(
         private const val PACKAGE_NAME = "PACKAGE_NAME"
         private const val VERSION_CODE = "VERSION_CODE"
         private const val DISPLAY_NAME = "DISPLAY_NAME"
+        private const val FORMAT = "FORMAT"
 
         private const val NOTIFICATION_ID = 500
         private const val NOTIFICATION_ID_FGS = 501
 
-        // Large copy buffer to keep throughput high when bundling multi-GB exports
-        private const val BUFFER_SIZE = 1024 * 1024
+        /**
+         * Stores the files of [download] in the public Download folder as
+         * `<packageName>-<versionCode>`: a single APK as it is, split APKs and expansion files
+         * as an XAPK, and an app with shared libraries as a zip of everything, see [SaveFormat].
+         * @return false when no file could be created there, e.g. before Android 10 without the
+         *   storage permission
+         */
+        fun saveToDownloads(context: Context, download: Download): Boolean {
+            val format = saveFormatOf(download)
+            val uri = context.createInDownloads(savedFileName(download), format.mimeType)
+                ?: return false
+            exportDownloadedApp(context, download, uri, format)
+            return true
+        }
 
         /**
          * Exports the given download to the URI
          * @param download Download to export
+         * @param format How to write it: a zip of all its files, unless saved by [saveToDownloads]
          * @see [ExportWorker]
          */
-        fun exportDownloadedApp(context: Context, download: Download, uri: Uri) {
+        internal fun exportDownloadedApp(
+            context: Context,
+            download: Download,
+            uri: Uri,
+            format: SaveFormat = SaveFormat.ZIP
+        ) {
             val inputData = Data.Builder()
                 .putString(URI, uri.toString())
                 .putString(DISPLAY_NAME, download.displayName)
                 .putString(PACKAGE_NAME, download.packageName)
                 .putLong(VERSION_CODE, download.versionCode)
+                .putString(FORMAT, format.name)
                 .build()
 
             val oneTimeWorkRequest = OneTimeWorkRequestBuilder<ExportWorker>()
@@ -93,12 +113,14 @@ class ExportWorker @AssistedInject constructor(
         val packageName = inputData.getString(PACKAGE_NAME)
         val displayName = inputData.getString(DISPLAY_NAME)
         val versionCode = inputData.getLong(VERSION_CODE, -1)
+        val format = SaveFormat.entries.find { it.name == inputData.getString(FORMAT) }
+            ?: SaveFormat.ZIP
 
         notificationManager = context.getSystemService<NotificationManager>()!!
 
         if (packageName.isNullOrEmpty() || versionCode == -1L) {
             Log.e(TAG, "Input data is corrupt, bailing out!")
-            return fail(displayName ?: String(), uri)
+            return fail(displayName ?: String(), uri, format)
         }
 
         try {
@@ -109,21 +131,20 @@ class ExportWorker @AssistedInject constructor(
             // execution; the old version's file list is no longer available to export.
             if (download.versionCode != versionCode) {
                 Log.e(TAG, "Download for $packageName is no longer version $versionCode, bailing!")
-                return fail(displayName ?: packageName, uri)
+                return fail(displayName ?: packageName, uri, format)
             }
 
-            val entries = PathUtil.getExportableFiles(context, download)
-            if (entries.isEmpty()) {
-                // Nothing on disk to bundle, e.g. files were auto-deleted after install
-                Log.e(TAG, "No files to export for $packageName, was it auto-deleted?")
-                return fail(displayName ?: packageName, uri)
+            val name = displayName ?: packageName
+            val isWritten = when (format) {
+                SaveFormat.ZIP -> writeZip(name, download, uri)
+                SaveFormat.APK -> writeApk(download, uri)
+                SaveFormat.XAPK -> writeXapk(name, download, uri)
             }
-
-            bundleFiles(displayName ?: packageName, entries, uri)
-            notifyStatus(displayName ?: packageName, uri)
+            if (!isWritten) return fail(name, uri, format)
+            notifyStatus(name, uri, format)
         } catch (exception: Exception) {
             Log.e(TAG, "Failed to export $packageName", exception)
-            return fail(displayName ?: packageName, uri)
+            return fail(displayName ?: packageName, uri, format)
         }
 
         return Result.success()
@@ -143,23 +164,29 @@ class ExportWorker @AssistedInject constructor(
 
     /**
      * Deletes the partially written (or empty) export document and notifies failure, so a
-     * failed export does not leave a corrupt zip behind at the user-chosen location.
+     * failed export does not leave a corrupt file behind at the user-chosen location.
      */
-    private fun fail(packageName: String, uri: Uri): Result {
+    private fun fail(packageName: String, uri: Uri, format: SaveFormat): Result {
         runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
             .onFailure { Log.w(TAG, "Failed to delete incomplete export at $uri", it) }
-        notifyStatus(packageName, uri, false)
+        notifyStatus(packageName, uri, format, false)
         return Result.failure()
     }
 
-    private fun notifyStatus(packageName: String, uri: Uri, success: Boolean = true) {
+    private fun notifyStatus(
+        packageName: String,
+        uri: Uri,
+        format: SaveFormat,
+        success: Boolean = true
+    ) {
         notificationManager.notify(
             NOTIFICATION_ID,
             NotificationUtil.getExportStatusNotification(
                 context,
                 packageName,
                 uri,
-                success
+                success,
+                format.mimeType
             )
         )
     }
@@ -171,45 +198,63 @@ class ExportWorker @AssistedInject constructor(
         setForeground(exportForegroundInfo(displayName, progress))
     }
 
+    private fun openOutput(uri: Uri) = context.contentResolver.openOutputStream(uri)!!
+
     /**
-     * Bundles the given files into a zip written to the [uri], preserving each file's
-     * relative path within the archive so shared libraries and OBB/patch files retain
-     * their layout, while reporting progress through the foreground notification.
-     *
-     * Entries are stored without compression: APKs and OBBs are already compressed, so
-     * deflating them wastes CPU for no size gain and makes large bundles needlessly slow.
-     * @param displayName App name shown in the progress notification
-     * @param entries Map of zip entry name to the file to write
-     * @param uri [Uri] of the file to write the bundle to
+     * All files of [download], shared libraries and OBB/patch files included, in a zip that
+     * keeps each file's layout, see [PathUtil.getExportableFiles]
      */
-    private suspend fun bundleFiles(displayName: String, entries: Map<String, File>, uri: Uri) {
-        val totalBytes = entries.values.sumOf { it.length() }.coerceAtLeast(1)
-        var writtenBytes = 0L
-        var lastProgress = -1
-
-        val output = context.contentResolver.openOutputStream(uri)!!.buffered(BUFFER_SIZE)
-        ZipOutputStream(output).use { zipOutput ->
-            zipOutput.setLevel(Deflater.NO_COMPRESSION)
-            val buffer = ByteArray(BUFFER_SIZE)
-            entries.forEach { (entryName, file) ->
-                file.inputStream().buffered(BUFFER_SIZE).use { input ->
-                    zipOutput.putNextEntry(ZipEntry(entryName))
-                    var read = input.read(buffer)
-                    while (read >= 0) {
-                        zipOutput.write(buffer, 0, read)
-                        writtenBytes += read
-
-                        // Throttle to whole-percent changes to avoid being rate-limited
-                        val progress = ((writtenBytes * 100) / totalBytes).toInt()
-                        if (progress > lastProgress) {
-                            lastProgress = progress
-                            notifyProgress(displayName, progress)
-                        }
-                        read = input.read(buffer)
-                    }
-                    zipOutput.closeEntry()
-                }
-            }
+    private suspend fun writeZip(displayName: String, download: Download, uri: Uri): Boolean {
+        val entries = PathUtil.getExportableFiles(context, download)
+        if (entries.isEmpty()) {
+            // Nothing on disk to bundle, e.g. files were auto-deleted after install
+            Log.e(TAG, "No files to export for ${download.packageName}, was it auto-deleted?")
+            return false
         }
+        openOutput(uri).use { output ->
+            writeBundle(output, entries) { notifyProgress(displayName, it) }
+        }
+        return true
+    }
+
+    /** The app's own files on disk, each with the file of Play's list it is */
+    private fun downloadedFiles(download: Download) = download.fileList
+        .map { it to PathUtil.getLocalFile(context, it, download) }
+        .filter { (_, file) -> file.exists() }
+
+    /** The only APK of [download], copied as it is */
+    private fun writeApk(download: Download, uri: Uri): Boolean {
+        val apk = downloadedFiles(download).singleOrNull()?.second ?: return false
+        openOutput(uri).use { output -> apk.inputStream().use { it.copyTo(output) } }
+        return true
+    }
+
+    /** Base and split APKs and expansion files of [download] as an XAPK, see [xapkManifest] */
+    private suspend fun writeXapk(displayName: String, download: Download, uri: Uri): Boolean {
+        val entries = xapkEntries(download.packageName, downloadedFiles(download))
+        val base = entries["${download.packageName}.apk"] ?: return false
+        val manifest = xapkManifest(xapkInfo(download, base), entries) ?: return false
+        openOutput(uri).use { output ->
+            writeBundle(output, entries, manifest) { notifyProgress(displayName, it) }
+        }
+        return true
+    }
+
+    /** Name and version code from [download], the rest from its [base] APK where it can be read */
+    private fun xapkInfo(download: Download, base: File): XapkInfo {
+        @Suppress("DEPRECATION")
+        val archive = runCatching {
+            context.packageManager.getPackageArchiveInfo(base.absolutePath, 0)
+        }.getOrNull()
+        val appInfo = archive?.applicationInfo
+        return XapkInfo(
+            packageName = download.packageName,
+            name = download.displayName,
+            versionCode = download.versionCode,
+            versionName = archive?.versionName,
+            // ApplicationInfo has it from Android 7 on
+            minSdk = appInfo?.takeIf { isNAndAbove }?.minSdkVersion,
+            targetSdk = appInfo?.targetSdkVersion ?: download.targetSdk.takeIf { it > 1 }
+        )
     }
 }

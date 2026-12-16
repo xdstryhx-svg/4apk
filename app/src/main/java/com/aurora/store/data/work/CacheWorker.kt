@@ -14,6 +14,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.aurora.store.data.model.DownloadStatus
+import com.aurora.store.data.room.download.Download
 import com.aurora.store.data.room.download.DownloadDao
 import com.aurora.store.util.PathUtil
 import dagger.assisted.Assisted
@@ -22,6 +23,7 @@ import java.io.File
 import java.util.Calendar
 import java.util.concurrent.TimeUnit.HOURS
 import java.util.concurrent.TimeUnit.MINUTES
+import kotlin.time.Duration
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
 import kotlinx.coroutines.flow.first
@@ -57,6 +59,28 @@ class CacheWorker @AssistedInject constructor(
             WorkManager.getInstance(context)
                 .enqueueUniquePeriodicWork(CLEAN_CACHE_WORKER, KEEP, periodicWorkRequest)
         }
+
+        /**
+         * Versions whose files the cleanup keeps: downloads still in flight, and downloads
+         * waiting to be installed or being installed, so a missed or declined system prompt
+         * can still be answered without downloading the app again.
+         */
+        internal fun protectedVersions(downloads: List<Download>): Set<Pair<String, Long>> =
+            downloads
+                .filter {
+                    it.isActive ||
+                        it.status in DownloadStatus.installable ||
+                        it.status == DownloadStatus.INSTALLING
+                }
+                .map { it.packageName to it.versionCode }
+                .toSet()
+
+        /**
+         * Whether a file last modified at [lastModified] is older than [maxAge] at [now], both
+         * timestamps in milliseconds.
+         */
+        internal fun isExpired(lastModified: Long, now: Long, maxAge: Duration): Boolean =
+            (now - lastModified).toDuration(DurationUnit.MILLISECONDS) > maxAge
     }
 
     /**
@@ -72,10 +96,7 @@ class CacheWorker @AssistedInject constructor(
         // installed yet (e.g. they missed the system prompt) would lose its files and have
         // to be re-downloaded. Keyed by packageName -> versionCode.
         val protectedVersions = runCatching {
-            downloadDao.downloads().first()
-                .filter { it.isActive || it.status == DownloadStatus.COMPLETED }
-                .map { it.packageName to it.versionCode }
-                .toSet()
+            protectedVersions(downloadDao.downloads().first())
         }.getOrDefault(emptySet())
 
         PathUtil.getOldDownloadDirectories(context).filter { it.exists() }.forEach { dir ->
@@ -116,8 +137,7 @@ class CacheWorker @AssistedInject constructor(
      * Deletes the file if it's older than $[cacheDuration]
      */
     private fun File.deleteIfOld() {
-        val elapsedTime = Calendar.getInstance().timeInMillis - this.lastModified()
-        if (elapsedTime.toDuration(DurationUnit.HOURS) > cacheDuration) {
+        if (isExpired(lastModified(), Calendar.getInstance().timeInMillis, cacheDuration)) {
             Log.i(TAG, "Removing $this older than ${cacheDuration.inWholeHours} hours")
             this.deleteRecursively()
         }

@@ -11,7 +11,7 @@ import android.content.Context
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.os.storage.StorageManager
+import android.os.Build
 import android.util.Log
 import androidx.core.content.getSystemService
 import androidx.core.graphics.scale
@@ -22,7 +22,6 @@ import androidx.work.WorkInfo.Companion.STOP_REASON_USER
 import androidx.work.WorkerParameters
 import com.aurora.extensions.TAG
 import com.aurora.extensions.copyTo
-import com.aurora.extensions.isOAndAbove
 import com.aurora.extensions.isPAndAbove
 import com.aurora.extensions.isQAndAbove
 import com.aurora.extensions.isSAndAbove
@@ -40,6 +39,8 @@ import com.aurora.store.R
 import com.aurora.store.data.AccountRepository
 import com.aurora.store.data.event.InstallerEvent
 import com.aurora.store.data.helper.DownloadHelper
+import com.aurora.store.data.helper.PhoneBuilds
+import com.aurora.store.data.helper.foreignAbiSplits
 import com.aurora.store.data.installer.AppInstaller
 import com.aurora.store.data.model.Algorithm
 import com.aurora.store.data.model.DownloadInfo
@@ -58,6 +59,7 @@ import com.aurora.store.util.PackageUtil
 import com.aurora.store.util.PathUtil
 import com.aurora.store.util.Preferences
 import com.aurora.store.util.Preferences.PREFERENCE_NOTIFICATION_PROGRESS
+import com.aurora.store.util.StorageUtil
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
@@ -75,7 +77,9 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.properties.Delegates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Headers.Companion.toHeaders
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -97,6 +101,7 @@ class DownloadWorker @AssistedInject constructor(
     private val httpEngine: HttpEngine,
     private val playClient: PlayClient,
     @NoAuth private val noAuthPlayClient: PlayClient,
+    private val phoneBuilds: PhoneBuilds,
     private val accountRepository: AccountRepository,
     @Assisted private val context: Context,
     @Assisted workerParams: WorkerParameters
@@ -108,6 +113,18 @@ class DownloadWorker @AssistedInject constructor(
         // Upper bound on automatic WorkManager retries for transient (network) failures
         // before the download is marked as failed and left for the user to retry.
         private const val MAX_DOWNLOAD_RETRIES = 5
+
+        // How long a download waits for the installs ahead of it to make progress when it needs
+        // the space they hold: enough to answer a system confirmation, after which the queue
+        // goes on without them instead of hanging.
+        private const val INSTALL_WAIT_MS = 2 * 60 * 1000L
+
+        // Downloads in these states still hold files and a staged copy that their install frees.
+        private val pendingInstallStates = setOf(
+            DownloadStatus.COMPLETED,
+            DownloadStatus.INSTALLING,
+            DownloadStatus.AWAITING_INSTALL
+        )
     }
 
     private lateinit var download: Download
@@ -136,6 +153,7 @@ class DownloadWorker @AssistedInject constructor(
 
     inner class NoNetworkException : Exception(context.getString(R.string.title_no_network))
     inner class NothingToDownloadException : Exception(context.getString(R.string.purchase_no_file))
+    inner class SaveFailedException : Exception(context.getString(R.string.download_save_failed))
     inner class DownloadFailedException : Exception(context.getString(R.string.download_failed))
     inner class DownloadCancelledException :
         Exception(context.getString(R.string.download_canceled))
@@ -152,13 +170,16 @@ class DownloadWorker @AssistedInject constructor(
     inner class InsufficientStorageException :
         Exception(context.getString(R.string.download_failed_storage))
 
+    inner class ForeignAbiException(splits: List<String>) :
+        Exception("Native code for another processor type: ${splits.joinToString()}")
+
     override suspend fun doWork(): Result {
         super.doWork()
 
         // Fetch required data for download
         try {
             download = downloadDao.getDownload(inputData.getString(DownloadHelper.PACKAGE_NAME)!!)
-            deliveryClient = playClientFor(download.packageName)
+            deliveryClient = playClientFor(download)
         } catch (exception: Exception) {
             return onFailure(exception)
         }
@@ -191,6 +212,18 @@ class DownloadWorker @AssistedInject constructor(
         // (e.g. AppNotPurchased, AppNotSupported, AppRemoved) as the failure cause so
         // the user sees the real reason instead of a generic "files not available".
         notifyStatus(DownloadStatus.PURCHASING)
+
+        // Check the storage with the size Play reported before asking it for the files, so once
+        // the storage has run out the rest of a queue does not send a request per app.
+        try {
+            awaitStorage(
+                StorageUtil.requiredBytes(listOf(download.size)) -
+                    downloadedBytesOnDisk(download.fileList)
+            )
+        } catch (exception: Exception) {
+            return onFailure(exception)
+        }
+
         try {
             download.fileList = download.fileList.ifEmpty {
                 resolveFiles(download.packageName, download.versionCode, download.offerType)
@@ -244,18 +277,23 @@ class DownloadWorker @AssistedInject constructor(
         }
         files.addAll(download.fileList)
 
+        if (deliveryClient === phoneBuilds.client) {
+            val foreign = foreignAbiSplits(files, Build.SUPPORTED_ABIS.toList())
+            if (foreign.isNotEmpty()) return onFailure(ForeignAbiException(foreign))
+        }
+
         // Files Play patched against the installed copy are fetched as patches, which progress
         // counts by the patch's bytes rather than the whole file's.
         val patchSources = try {
-            planPatches().toMutableMap()
+            planPatches()
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {
             Log.w(TAG, "Failed to plan patches for ${download.packageName}", exception)
-            mutableMapOf()
+            emptyMap()
         } catch (error: LinkageError) {
             Log.w(TAG, "Failed to plan patches for ${download.packageName}", error)
-            mutableMapOf()
+            emptyMap()
         }
 
         // Update data for notification
@@ -266,27 +304,18 @@ class DownloadWorker @AssistedInject constructor(
         downloadDao.updateFiles(download.packageName, download.fileList)
         downloadDao.updateSharedLibs(download.packageName, download.sharedLibs)
 
-        // Fail fast (and let the system free its cache) if there isn't room for the download,
-        // instead of dying mid-write with a partial file. Only the not-yet-downloaded bytes
-        // need to fit.
-        // A patched file needs room for its patch and for the file rebuilt from it.
+        // Make sure there is room for the download and the copy the installer stages from it
+        // instead of dying mid-write with a partial file or filling the storage completely
+        // during the install. Bytes already on disk only need to fit once more. Now that the
+        // files are known, shared libraries count as well. This also covers downloads that were
+        // not checked when they were queued: periodic auto-updates and queues the system
+        // restores after a reboot. Patched files count at their full size: a patch is no larger
+        // than its file and is deleted once the file is rebuilt, before the install copy exists.
         try {
-            val onDisk = downloadedBytesOnDisk(files)
-            val fullBytes = files.sumOf { it.size }
-            try {
-                ensureStorageAvailable(
-                    fullBytes + patchSources.keys.sumOf { patchEstimate(it) } - onDisk
-                )
-            } catch (exception: InsufficientStorageException) {
-                if (patchSources.isEmpty()) throw exception
-                Log.i(TAG, "No room to apply patches for ${download.packageName} -> full download")
-                patchSources.keys.forEach {
-                    deletePatchFiles(PathUtil.getLocalFile(context, it, download))
-                }
-                patchSources.clear()
-                totalBytes = fullBytes
-                ensureStorageAvailable(fullBytes - downloadedBytesOnDisk(files))
-            }
+            awaitStorage(
+                StorageUtil.requiredBytes(listOf(files.sumOf { it.size })) -
+                    downloadedBytesOnDisk(files)
+            )
         } catch (exception: Exception) {
             return onFailure(exception)
         }
@@ -351,6 +380,14 @@ class DownloadWorker @AssistedInject constructor(
 
     private suspend fun onSuccess(): Result {
         return withContext(NonCancellable) {
+            // Only to be saved: stored in the Download folder, nothing installs
+            if (!download.installsWhenDownloaded) {
+                return@withContext if (ExportWorker.saveToDownloads(context, download)) {
+                    Result.success()
+                } else {
+                    onFailure(SaveFailedException())
+                }
+            }
             return@withContext try {
                 // Update the ongoing foreground notification to reflect the install phase,
                 // so the user sees a clean "Downloading -> Installing" progression instead of
@@ -428,7 +465,8 @@ class DownloadWorker @AssistedInject constructor(
 
                     else -> {
                         val userMessage = when (exception) {
-                            is PlayException.AppNotSupported -> context.getString(
+                            is PlayException.AppNotSupported,
+                            is ForeignAbiException -> context.getString(
                                 R.string.download_version_unavailable,
                                 download.versionCode
                             )
@@ -443,6 +481,11 @@ class DownloadWorker @AssistedInject constructor(
 
                             else -> exception.message?.takeIf { it.isNotBlank() }
                                 ?: context.getString(R.string.download_failed)
+                        }
+                        // While this row still occupies the download slot nothing else starts,
+                        // so the queue is trimmed before the slot is released below.
+                        if (exception is InsufficientStorageException) {
+                            failQueuedDownloadsThatDoNotFit(userMessage)
                         }
                         notifyStatus(
                             status = DownloadStatus.FAILED,
@@ -467,7 +510,35 @@ class DownloadWorker @AssistedInject constructor(
     }
 
     /**
+     * Once a download has failed for lack of storage, queued downloads that need more than is
+     * available now would only fail the same way, each after starting a worker of its own. They
+     * are failed right away with the same reason instead and stay retryable once space has been
+     * freed. Smaller ones stay queued, as they may still fit.
+     */
+    private suspend fun failQueuedDownloadsThatDoNotFit(reason: String) {
+        runCatching {
+            val available = StorageUtil.availableBytes(context)
+            downloadDao.downloads().first()
+                .filter {
+                    it.status == DownloadStatus.QUEUED &&
+                        it.packageName != download.packageName &&
+                        StorageUtil.requiredBytes(listOf(it.size)) > available
+                }
+                .forEach {
+                    Log.i(TAG, "Not enough storage, failing queued download ${it.packageName}")
+                    downloadDao.updateStatus(it.packageName, DownloadStatus.FAILED)
+                    AuroraApp.events.send(InstallerEvent.Failed(it.packageName, reason))
+                }
+        }.onFailure { Log.e(TAG, "Failed to stop the download queue", it) }
+    }
+
+    /**
      * The client this download resolves its files through.
+     *
+     * An update Play offers only to a phone ([Download.asPhone]) is resolved as that phone, with
+     * [PhoneBuilds.client]: asked as this device, Play refuses its delivery whatever the account.
+     * Once the user has signed in with their own Google account, it goes the usual way and fails
+     * there, so that account is never asked as another device.
      *
      * An app bound to a specific account gets a client pinned to that account's session:
      * Aurora records the account an app was installed with ([AccountRepository.bindApp]), and
@@ -486,8 +557,9 @@ class DownloadWorker @AssistedInject constructor(
      * account-less delivery endpoint is gplayapi's call, made per request from the session's
      * own type.
      */
-    private suspend fun playClientFor(packageName: String): PlayClient {
-        val boundAccountId = accountRepository.boundAccountId(packageName)
+    private suspend fun playClientFor(download: Download): PlayClient {
+        if (download.asPhone && phoneBuilds.isAllowed) return phoneBuilds.client
+        val boundAccountId = accountRepository.boundAccountId(download.packageName)
             ?: return noAuthPlayClient
         val session = authProvider.sessionFor(boundAccountId)
         return PlayClient(httpEngine, PlaySessions { session }, AndroidLogger)
@@ -991,12 +1063,13 @@ class DownloadWorker @AssistedInject constructor(
                 // Silently-installable apps install automatically and get a single
                 // "installed" notification afterwards, so a separate "download complete"
                 // notice is just noise. Only surface completion when the user must act on it
-                // (tap to install).
-                val needsUserAction = !AppInstaller.canInstallSilently(
-                    context,
-                    download.packageName,
-                    download.targetSdk
-                )
+                // (tap to install). Saved files get the notification of their export.
+                val needsUserAction = download.installsWhenDownloaded &&
+                    !AppInstaller.canInstallSilently(
+                        context,
+                        download.packageName,
+                        download.targetSdk
+                    )
                 if (!needsUserAction) {
                     notificationManager.cancel(download.packageName.hashCode())
                     return
@@ -1118,27 +1191,40 @@ class DownloadWorker @AssistedInject constructor(
 
     /**
      * Ensures there's room for [requiredBytes] before downloading, throwing
-     * [InsufficientStorageException] otherwise. On Android O+ this also asks the system to
-     * evict its own cache to make space, per the storage guidelines.
+     * [InsufficientStorageException] otherwise. While installs of earlier downloads are still
+     * pending, it waits for them first: an install frees the copy staged for it and, unless the
+     * user keeps APKs, the downloaded files. So a queue updates one app after another where all
+     * of them would not fit at once. Waiting ends when those installs make no progress for
+     * [INSTALL_WAIT_MS], e.g. on an unanswered confirmation.
      */
-    private fun ensureStorageAvailable(requiredBytes: Long) {
+    private suspend fun awaitStorage(requiredBytes: Long) {
         if (requiredBytes <= 0) return
 
-        val dir = PathUtil.getDownloadDirectory(context).apply { mkdirs() }
-        if (isOAndAbove) {
-            val storageManager = context.getSystemService<StorageManager>()!!
-            try {
-                val uuid = storageManager.getUuidForPath(dir)
-                if (storageManager.getAllocatableBytes(uuid) < requiredBytes) {
-                    throw InsufficientStorageException()
+        while (StorageUtil.availableBytes(context) < requiredBytes) {
+            val installs = pendingInstalls(downloadDao.downloads().first())
+            if (installs.isEmpty()) throw InsufficientStorageException()
+
+            Log.i(TAG, "${download.packageName} waits for ${installs.size} installs to free space")
+            val progressed = try {
+                withTimeoutOrNull(INSTALL_WAIT_MS) {
+                    downloadDao.downloads().first { pendingInstalls(it) != installs }
                 }
-                storageManager.allocateBytes(uuid, requiredBytes)
-            } catch (exception: IOException) {
-                Log.e(TAG, "Failed to allocate space for ${download.packageName}", exception)
-                throw InsufficientStorageException()
+            } catch (_: CancellationException) {
+                throw DownloadCancelledException()
             }
-        } else if (dir.usableSpace < requiredBytes) {
-            throw InsufficientStorageException()
+            if (progressed == null) throw InsufficientStorageException()
         }
     }
+
+    /**
+     * Other downloads whose files are on disk while their install is still pending, with their
+     * status, so that any progress shows as a change.
+     */
+    private fun pendingInstalls(downloads: List<Download>): Map<String, DownloadStatus> = downloads
+        .filter {
+            it.packageName != download.packageName &&
+                it.status in pendingInstallStates &&
+                it.hasDownloadedFiles(context)
+        }
+        .associate { it.packageName to it.status }
 }

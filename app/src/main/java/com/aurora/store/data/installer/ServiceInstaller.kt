@@ -238,7 +238,7 @@ class ServiceInstaller @Inject constructor(
                     if (packageName == download?.packageName) onInstallationSuccess()
                 }
 
-                else -> postError(packageName, getErrorString(context, returnCode), extra)
+                else -> postError(packageName, getErrorString(context, returnCode, extra), extra)
             }
             if (::serviceConnection.isInitialized) {
                 context.unbindService(serviceConnection)
