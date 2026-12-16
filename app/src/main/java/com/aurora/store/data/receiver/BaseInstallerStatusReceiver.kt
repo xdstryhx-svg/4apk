@@ -20,6 +20,7 @@ import com.aurora.store.data.installer.AppInstaller.Companion.ACTION_INSTALL_STA
 import com.aurora.store.data.installer.AppInstaller.Companion.EXTRA_DISPLAY_NAME
 import com.aurora.store.data.installer.AppInstaller.Companion.EXTRA_PACKAGE_NAME
 import com.aurora.store.data.installer.AppInstaller.Companion.EXTRA_VERSION_CODE
+import com.aurora.store.data.installer.SessionInstaller
 import com.aurora.store.data.installer.base.InstallerBase
 import com.aurora.store.data.model.DownloadStatus
 import com.aurora.store.data.room.download.DownloadDao
@@ -57,6 +58,15 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
                 "$packageName ($versionCode) sessionId=$sessionId, status=$status, extra=$extra"
             )
 
+            // Aurora abandoned this session itself (the user cancelled it), nothing failed
+            if (status == PackageInstaller.STATUS_FAILURE_ABORTED &&
+                SessionInstaller.consumeAbandoned(sessionId)
+            ) {
+                Log.i(TAG, "Ignoring result of abandoned session $sessionId")
+                AuroraApp.enqueuedInstalls.remove(packageName)
+                return
+            }
+
             // If package was successfully installed, exit after notifying user and doing cleanup
             if (status == PackageInstaller.STATUS_SUCCESS) {
                 // No post-install steps for shared libraries
@@ -65,7 +75,7 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
                 AuroraApp.enqueuedInstalls.remove(packageName)
                 InstallerBase.notifyInstallation(context, displayName, packageName)
 
-                if (Preferences.getBoolean(context, PREFERENCE_AUTO_DELETE)) {
+                if (Preferences.getBoolean(context, PREFERENCE_AUTO_DELETE, true)) {
                     PathUtil.getAppDownloadDir(context, packageName, versionCode)
                         .deleteRecursively()
                 }
@@ -80,7 +90,7 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
             } else {
                 AuroraApp.enqueuedInstalls.remove(packageName)
                 if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
-                    notifyUser(context, packageName, displayName, status)
+                    notifyUser(context, packageName, displayName, status, extra)
                 }
 
                 postStatus(status, packageName, extra, context)
@@ -109,13 +119,14 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
         context: Context,
         packageName: String,
         displayName: String,
-        status: Int
+        status: Int,
+        extra: String?
     ) {
         NotificationUtil.notifyInstallFailed(
             context,
             packageName,
             displayName,
-            InstallerBase.getErrorString(context, status)
+            InstallerBase.getErrorString(context, status, extra)
         )
     }
 
@@ -168,7 +179,7 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
 
             else -> InstallerEvent.Failed(
                 packageName = packageName,
-                error = InstallerBase.getErrorString(context, status),
+                error = InstallerBase.getErrorString(context, status, extra),
                 extra = extra,
                 cancelled = status == PackageInstaller.STATUS_FAILURE_ABORTED
             )

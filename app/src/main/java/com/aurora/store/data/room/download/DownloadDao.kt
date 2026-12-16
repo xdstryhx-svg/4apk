@@ -25,6 +25,15 @@ interface DownloadDao {
     @Query("UPDATE download SET downloadStatus=:downloadStatus WHERE packageName=:packageName")
     suspend fun updateStatus(packageName: String, downloadStatus: DownloadStatus)
 
+    @Query(
+        """
+        UPDATE download
+        SET downloadStatus='QUEUED', queuePosition=:queuePosition
+        WHERE packageName=:packageName
+        """
+    )
+    suspend fun requeue(packageName: String, queuePosition: Long)
+
     @Query("UPDATE download SET fileList=:fileList WHERE packageName=:packageName")
     suspend fun updateFiles(packageName: String, fileList: List<AppFile>)
 

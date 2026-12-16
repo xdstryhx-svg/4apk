@@ -112,6 +112,7 @@ import com.aurora.store.data.model.StorageRequirement
 import com.aurora.store.data.providers.PermissionProvider.Companion.isGranted
 import com.aurora.store.data.providers.PermissionProvider.Companion.isPermittedToInstall
 import com.aurora.store.data.room.account.Account
+import com.aurora.store.data.room.update.Update
 import com.aurora.store.util.FlavouredUtil
 import com.aurora.store.util.PackageUtil
 import com.aurora.store.util.Preferences
@@ -121,7 +122,6 @@ import com.aurora.store.util.ShortcutManagerUtil
 import com.aurora.store.util.StorageUtil
 import com.aurora.store.viewmodel.details.AppDetailsViewModel
 import com.jakewharton.processphoenix.ProcessPhoenix
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -150,6 +150,9 @@ fun AppDetailsScreen(
         viewModel.testingProgramSubscribed.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     var storageWarning by remember { mutableStateOf<StorageRequirement?>(null) }
+    val updateCheck = remember(packageName) { viewModel.updateChecks.forApp(packageName) }
+    val checkingUpdates by viewModel.updateChecks.checking.collectAsStateWithLifecycle()
+    val heldUpdates by viewModel.updateChecks.held.collectAsStateWithLifecycle()
 
     LaunchedEffect(key1 = packageName) { viewModel.fetchAppDetails(packageName) }
 
@@ -217,6 +220,7 @@ fun AppDetailsScreen(
                     storageWarning = storageWarning,
                     onDismissStorageWarning = { storageWarning = null },
                     onDownload = { requestedApp -> viewModel.enqueueDownload(requestedApp) },
+                    onSaveApk = { requestedApp -> viewModel.enqueueSaveApk(requestedApp) },
                     onDownloadWith = { requestedApp, accountId ->
                         viewModel.enqueueDownloadWith(requestedApp, accountId)
                     },
@@ -246,9 +250,13 @@ fun AppDetailsScreen(
                     },
                     onDeleteReview = { viewModel.deleteAppReview(loadedApp) },
                     forceSinglePane = forceSinglePane,
-                    onCheckNewTrackers = { pkg, installedVc ->
-                        viewModel.getNewTrackers(pkg, installedVc)
-                    },
+                    isCheckingUpdate = updateCheck.isChecking(checkingUpdates),
+                    updateQuestion = updateCheck.question(heldUpdates),
+                    onUpdate = viewModel::update,
+                    onCheckThenUpdate = updateCheck::start,
+                    onCancelCheck = updateCheck::cancel,
+                    onConfirmUpdate = updateCheck::confirmed,
+                    onDeclineUpdate = updateCheck::declined,
                     onFetchTopChart = viewModel::topChartCluster,
                     onForceRestart = {
                         val intent = Intent(context, ComposeActivity::class.java)
@@ -323,6 +331,7 @@ private fun ScreenContentApp(
     storageWarning: StorageRequirement? = null,
     onDismissStorageWarning: () -> Unit = {},
     onDownload: (requestedApp: App) -> Unit = {},
+    onSaveApk: (requestedApp: App) -> Unit = {},
     onDownloadWith: (requestedApp: App, accountId: String) -> Unit = { _, _ -> },
     onFavorite: () -> Unit = {},
     onCancelDownload: () -> Unit = {},
@@ -334,11 +343,13 @@ private fun ScreenContentApp(
     windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfoV2(),
     forceSinglePane: Boolean = false,
     onFetchTopChart: suspend (chart: TopChart, title: String) -> StreamCluster? = { _, _ -> null },
-    onCheckNewTrackers: suspend (
-        packageName: String,
-        installedVersionCode: Long
-    ) -> List<ExodusTracker> =
-        { _, _ -> emptyList() },
+    isCheckingUpdate: Boolean = false,
+    updateQuestion: Pair<Update, List<ExodusTracker>>? = null,
+    onUpdate: (update: Update) -> Unit = {},
+    onCheckThenUpdate: (update: Update) -> Unit = {},
+    onCancelCheck: () -> Unit = {},
+    onConfirmUpdate: (update: Update) -> Unit = {},
+    onDeclineUpdate: (update: Update) -> Unit = {},
     onForceRestart: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -394,24 +405,10 @@ private fun ScreenContentApp(
     val warnTrackers = remember {
         Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, false)
     }
-    var trackerWarning by remember { mutableStateOf<List<ExodusTracker>?>(null) }
     val warnPermissions = remember {
         Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_PERMISSIONS, false)
     }
     var permissionWarning by remember { mutableStateOf<List<String>?>(null) }
-    var isChecking by remember { mutableStateOf(false) }
-    var checkJob by remember { mutableStateOf<Job?>(null) }
-
-    // Keep the "checking" actions until the app leaves Updatable (i.e. the download it started has
-    // taken over the state), so the button doesn't flash back to "Update" between the two.
-    LaunchedEffect(state) {
-        if (state !is AppState.Updatable) isChecking = false
-    }
-
-    // A blocked download leaves the app Updatable, so the effect above never fires.
-    LaunchedEffect(storageWarning) {
-        if (storageWarning != null) isChecking = false
-    }
 
     if (showRestartDialog) {
         ForceRestartDialog(onConfirm = onForceRestart)
@@ -435,8 +432,12 @@ private fun ScreenContentApp(
         }
     }
 
+    /**
+     * Installs [requestedApp], by default this page's app at its version, once the steps that
+     * need this page are done: the permission to install and the hint on microG.
+     */
     fun onInstall(
-        requestedApp: App = app,
+        requestedApp: App? = null,
         ignoreMicroG: Boolean = false,
         accountId: String? = null
     ) {
@@ -445,48 +446,32 @@ private fun ScreenContentApp(
                 FlavouredUtil.promptMicroGInstall(context)
 
             if (shouldPromptMicroGInstall && !ignoreMicroG) {
-                isChecking = false
                 showExtraPane(ExtraScreen.MicroG)
             } else {
-                if (accountId != null) {
-                    onDownloadWith(requestedApp, accountId)
-                } else {
-                    onDownload(requestedApp)
+                when {
+                    accountId != null -> onDownloadWith(requestedApp ?: app, accountId)
+
+                    requestedApp != null -> onDownload(requestedApp)
+
+                    // An update goes the way of the Updates list's, through the checks both
+                    // share, which go on once this page is closed. That is why the steps above
+                    // come before the check rather than after it.
+                    state is AppState.Updatable -> {
+                        val update = Update.fromApp(context, app)
+                        if (warnTrackers) onCheckThenUpdate(update) else onUpdate(update)
+                    }
+
+                    else -> onDownload(app)
                 }
                 onNavigateBack()
             }
         } else {
-            isChecking = false
             val requiredPermissions = setOfNotNull(
                 PermissionType.INSTALL_UNKNOWN_APPS,
                 if (app.fileList.requiresObbDir()) PermissionType.STORAGE_MANAGER else null,
                 if (app.fileList.requiresObbDir()) PermissionType.EXTERNAL_STORAGE else null
             )
             showExtraPane(Screen.PermissionRationale(requiredPermissions = requiredPermissions))
-        }
-    }
-
-    fun onCancelCheck() {
-        checkJob?.cancel()
-        checkJob = null
-        isChecking = false
-    }
-
-    fun checkTrackersThenInstall() {
-        if (!warnTrackers) {
-            onInstall()
-            return
-        }
-        isChecking = true
-        checkJob = coroutineScope.launch {
-            val installedVc =
-                PackageUtil.getInstalledVersionCode(context, app.packageName)
-            val trackers = onCheckNewTrackers(app.packageName, installedVc)
-            if (trackers.isEmpty()) {
-                onInstall()
-            } else {
-                trackerWarning = trackers
-            }
         }
     }
 
@@ -497,7 +482,7 @@ private fun ScreenContentApp(
             emptyList()
         }
         if (newPermissions.isEmpty()) {
-            checkTrackersThenInstall()
+            onInstall()
         } else {
             permissionWarning = newPermissions
         }
@@ -508,23 +493,19 @@ private fun ScreenContentApp(
             permissions = permissions,
             onConfirm = {
                 permissionWarning = null
-                checkTrackersThenInstall()
+                onInstall()
             },
             onDismiss = { permissionWarning = null }
         )
     }
 
-    trackerWarning?.let { trackers ->
+    // The question of this page's app only; the Updates list asks all of them, also this one
+    // once this page is closed
+    updateQuestion?.let { (update, trackers) ->
         TrackerUpdateWarningDialog(
             trackers = trackers,
-            onConfirm = {
-                trackerWarning = null
-                onInstall()
-            },
-            onDismiss = {
-                trackerWarning = null
-                isChecking = false
-            }
+            onConfirm = { onConfirmUpdate(update) },
+            onDismiss = { onDeclineUpdate(update) }
         )
     }
 
@@ -584,12 +565,25 @@ private fun ScreenContentApp(
 
     @Composable
     fun SetupActions() {
-        if (isChecking) {
+        // A download that shows is what Cancel ends, as on the list's rows. Its check is dropped
+        // too: one that still shows would wait for a download that never comes.
+        val cancelDownload = {
+            onCancelCheck()
+            onCancelDownload()
+        }
+        // A check of this app's update, also one the Updates list started, until the download it
+        // starts takes over the state
+        val isUnderWay = state is AppState.Queued ||
+            state is AppState.Purchasing ||
+            state is AppState.Downloading ||
+            state is AppState.Verifying ||
+            state is AppState.Installing
+        if (isCheckingUpdate && !isUnderWay) {
             Actions(
                 primaryActionDisplayName = stringResource(R.string.action_open),
                 secondaryActionDisplayName = stringResource(R.string.action_cancel),
                 isPrimaryActionEnabled = false,
-                onSecondaryAction = ::onCancelCheck
+                onSecondaryAction = onCancelCheck
             )
             return
         }
@@ -607,7 +601,7 @@ private fun ScreenContentApp(
                         primaryActionDisplayName = stringResource(R.string.action_open),
                         secondaryActionDisplayName = stringResource(R.string.action_cancel),
                         isPrimaryActionEnabled = false,
-                        onSecondaryAction = onCancelDownload
+                        onSecondaryAction = cancelDownload
                     )
                 }
 
@@ -617,7 +611,7 @@ private fun ScreenContentApp(
                         primaryActionDisplayName = stringResource(R.string.action_open),
                         secondaryActionDisplayName = stringResource(R.string.action_cancel),
                         isPrimaryActionEnabled = false,
-                        onSecondaryAction = onCancelDownload
+                        onSecondaryAction = cancelDownload
                     )
                 }
 
@@ -881,7 +875,11 @@ private fun ScreenContentApp(
 
         is ExtraScreen.ManualDownload -> ManualDownloadScreen(
             packageName = app.packageName,
-            onRequestInstall = { requestedApp -> onInstall(requestedApp) }
+            onRequestInstall = { requestedApp -> onInstall(requestedApp) },
+            onRequestSave = { requestedApp ->
+                onSaveApk(requestedApp)
+                onNavigateBack()
+            }
         )
 
         is ExtraScreen.MicroG -> MicroGScreen(

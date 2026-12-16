@@ -7,7 +7,6 @@
 package com.aurora.store.compose.ui.favourite
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,6 +61,8 @@ import com.aurora.store.compose.ui.favourite.menu.MenuItem
 import com.aurora.store.data.model.StorageRequirement
 import com.aurora.store.data.room.download.Download
 import com.aurora.store.data.room.favourite.Favourite
+import com.aurora.store.util.CreateDocumentContract
+import com.aurora.store.util.OpenDocumentContract
 import com.aurora.store.util.StorageUtil
 import com.aurora.store.viewmodel.all.FavouriteViewModel
 import java.util.Calendar
@@ -101,7 +102,7 @@ fun FavouriteScreen(
     }
 
     val documentOpenLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
+        contract = OpenDocumentContract(),
         onResult = {
             if (it != null) {
                 viewModel.importFavourites(it)
@@ -113,7 +114,7 @@ fun FavouriteScreen(
     )
 
     val documentCreateLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(JSON_MIME_TYPE),
+        contract = CreateDocumentContract(JSON_MIME_TYPE),
         onResult = {
             if (it != null) {
                 viewModel.exportFavourites(it)

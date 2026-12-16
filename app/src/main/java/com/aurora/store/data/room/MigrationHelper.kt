@@ -75,6 +75,18 @@ object MigrationHelper {
         override fun migrate(db: SupportSQLiteDatabase) = migrateFrom15To16(db)
     }
 
+    val MIGRATION_16_17 = object : Migration(16, 17) {
+        override fun migrate(db: SupportSQLiteDatabase) = migrateFrom16To17(db)
+    }
+
+    val MIGRATION_17_18 = object : Migration(17, 18) {
+        override fun migrate(db: SupportSQLiteDatabase) = migrateFrom17To18(db)
+    }
+
+    val MIGRATION_18_19 = object : Migration(18, 19) {
+        override fun migrate(db: SupportSQLiteDatabase) = migrateFrom18To19(db)
+    }
+
     private const val TAG = "MigrationHelper"
 
     private fun migrateFrom1To2(database: SupportSQLiteDatabase) {
@@ -384,6 +396,48 @@ object MigrationHelper {
             database.setTransactionSuccessful()
         } catch (exception: Exception) {
             Log.e(TAG, "Failed while migrating from database version 15 to 16", exception)
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    private fun migrateFrom16To17(database: SupportSQLiteDatabase) {
+        database.beginTransaction()
+        try {
+            database.execSQL(
+                "ALTER TABLE `download` ADD COLUMN queuePosition INTEGER NOT NULL DEFAULT 0"
+            )
+            database.setTransactionSuccessful()
+        } catch (exception: Exception) {
+            Log.e(TAG, "Failed while migrating from database version 16 to 17", exception)
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    private fun migrateFrom17To18(database: SupportSQLiteDatabase) {
+        database.beginTransaction()
+        try {
+            database.execSQL(
+                "ALTER TABLE `update` ADD COLUMN restriction INTEGER NOT NULL DEFAULT 1"
+            )
+            database.setTransactionSuccessful()
+        } catch (exception: Exception) {
+            Log.e(TAG, "Failed while migrating from database version 17 to 18", exception)
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    private fun migrateFrom18To19(database: SupportSQLiteDatabase) {
+        database.beginTransaction()
+        try {
+            database.execSQL(
+                "ALTER TABLE `download` ADD COLUMN saveOnly INTEGER NOT NULL DEFAULT 0"
+            )
+            database.setTransactionSuccessful()
+        } catch (exception: Exception) {
+            Log.e(TAG, "Failed while migrating from database version 18 to 19", exception)
         } finally {
             database.endTransaction()
         }

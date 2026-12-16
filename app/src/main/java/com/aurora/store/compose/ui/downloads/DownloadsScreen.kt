@@ -7,7 +7,6 @@
 package com.aurora.store.compose.ui.downloads
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +57,7 @@ import com.aurora.store.compose.ui.sheets.DownloadActionsSheet
 import com.aurora.store.data.model.DownloadSortBy
 import com.aurora.store.data.model.DownloadStatus
 import com.aurora.store.data.room.download.Download
+import com.aurora.store.util.CreateDocumentContract
 import com.aurora.store.viewmodel.downloads.DownloadsViewModel
 import kotlin.random.Random
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,7 +74,7 @@ fun DownloadsScreen(
     val exportMimeType = "application/zip"
     var requestedExport by rememberSaveable { mutableStateOf<Download?>(null) }
     val documentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(exportMimeType),
+        contract = CreateDocumentContract(exportMimeType),
         onResult = {
             if (it != null) {
                 requestedExport?.let { download -> viewModel.export(download, it) }

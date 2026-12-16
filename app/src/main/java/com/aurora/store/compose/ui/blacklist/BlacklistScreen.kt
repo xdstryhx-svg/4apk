@@ -10,7 +10,6 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +66,8 @@ import com.aurora.store.compose.ui.blacklist.menu.MenuItem
 import com.aurora.store.compose.ui.commons.SortFilterSheet
 import com.aurora.store.compose.ui.commons.SortFilterState
 import com.aurora.store.data.model.BlacklistAppItem
+import com.aurora.store.util.CreateDocumentContract
+import com.aurora.store.util.OpenDocumentContract
 import com.aurora.store.viewmodel.blacklist.BlacklistViewModel
 import java.util.Calendar
 import kotlinx.coroutines.flow.collectLatest
@@ -124,7 +125,7 @@ private fun ScreenContent(
     var sheetVisible by remember { mutableStateOf(false) }
 
     val docImportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
+        contract = OpenDocumentContract(),
         onResult = {
             if (it != null) {
                 onBlacklistImport(it)
@@ -135,7 +136,7 @@ private fun ScreenContent(
     )
 
     val docExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(Constants.JSON_MIME_TYPE),
+        contract = CreateDocumentContract(Constants.JSON_MIME_TYPE),
         onResult = {
             if (it != null) {
                 onBlacklistExport(it)

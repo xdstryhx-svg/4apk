@@ -157,6 +157,11 @@ configure<ApplicationExtension> {
         lintConfig = file("lint.xml")
     }
 
+    testOptions {
+        // Robolectric tests read the merged manifest and resources
+        unitTests.isIncludeAndroidResources = true
+    }
+
     androidResources {
         generateLocaleConfig = true
     }
@@ -248,6 +253,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.androidx.junit)
     testImplementation(libs.google.truth)
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.google.truth)
     androidTestImplementation(libs.androidx.espresso.core)

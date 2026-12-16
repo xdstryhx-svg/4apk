@@ -11,6 +11,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.Log
 import androidx.annotation.RequiresApi
+import androidx.annotation.VisibleForTesting
 import com.aurora.extensions.TAG
 import com.aurora.store.R
 import com.aurora.store.data.installer.base.InstallerBase
@@ -79,17 +80,24 @@ class ShizukuInstaller @Inject constructor(
         if (isAlreadyQueued(download.packageName)) {
             Log.i(TAG, "${download.packageName} already queued")
         } else {
-            download.sharedLibs.forEach {
-                // Shared library packages cannot be updated
-                if (!isSharedLibraryInstalled(context, it.packageName, it.versionCode)) {
-                    install(download.packageName, download.versionCode, it.packageName)
+            preparing(download.packageName) { preparation ->
+                download.sharedLibs.forEach {
+                    // Shared library packages cannot be updated
+                    if (!isSharedLibraryInstalled(context, it.packageName, it.versionCode)) {
+                        install(preparation, download.versionCode, it.packageName)
+                    }
                 }
+                install(preparation, download.versionCode)
             }
-            install(download.packageName, download.versionCode)
         }
     }
 
-    private fun install(packageName: String, versionCode: Long, sharedLibPkgName: String = "") {
+    private fun install(
+        preparation: Preparation,
+        versionCode: Long,
+        sharedLibPkgName: String = ""
+    ) {
+        val packageName = preparation.packageName
         val target = sharedLibPkgName.ifBlank { packageName }
         Log.i(TAG, "Received session install request for $target")
 
@@ -142,6 +150,13 @@ class ShizukuInstaller @Inject constructor(
             }
         }
 
+        // Only checked: `pm install-commit` waits until the app is installed, which a cancel
+        // cannot stop, and holding the cancel's lock that long would block it
+        if (!handOver(preparation)) {
+            exec(listOf("pm", "install-abandon", sessionId.toString()))
+            return
+        }
+
         Log.i(TAG, "Committing session $sessionId for $target")
         exec(listOf("pm", "install-commit", sessionId.toString()))
             .onSuccess {
@@ -166,12 +181,23 @@ class ShizukuInstaller @Inject constructor(
     }
 
     /**
+     * Runs [command] as the Shizuku server's own uid, see [runAsServer]. Tests put a
+     * stand-in into [shell].
+     */
+    private fun exec(command: List<String>, input: File? = null): Result<String> =
+        shell(command, input)
+
+    @VisibleForTesting
+    internal var shell: (command: List<String>, input: File?) -> Result<String> =
+        ::runAsServer
+
+    /**
      * Runs [command] as the Shizuku server's own uid. `newProcess` hands the argv straight to
      * `Runtime.exec`, so nothing here needs quoting.
      *
      * @param input streamed into the command's stdin
      */
-    private fun exec(command: List<String>, input: File? = null): Result<String> = runCatching {
+    private fun runAsServer(command: List<String>, input: File?): Result<String> = runCatching {
         val service = IShizukuService.Stub.asInterface(Shizuku.getBinder())
             ?: throw IOException(context.getString(R.string.installer_shizuku_unavailable))
         val process = service.newProcess(command.toTypedArray(), null, null)

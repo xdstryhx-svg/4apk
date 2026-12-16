@@ -45,7 +45,11 @@ data class Download(
     val sharedLibs: List<SharedLib>,
     val targetSdk: Int = 1,
     val downloadedAt: Long = 0,
-    val requiresGMS: Boolean = false
+    val requiresGMS: Boolean = false,
+    /** Only stores the files in the Download folder once downloaded, installs nothing */
+    val saveOnly: Boolean = false,
+    /** Place in the download queue, strictly increasing in the order downloads were enqueued */
+    val queuePosition: Long = 0
 ) : Parcelable {
     val isFinished get() = status in DownloadStatus.finished
     val isRunning get() = status in DownloadStatus.running
@@ -60,8 +64,11 @@ data class Download(
 
     val isAwaitingInstall get() = status == DownloadStatus.AWAITING_INSTALL
 
+    /** Whether the files are installed once downloaded, rather than only stored, see [saveOnly] */
+    val installsWhenDownloaded get() = !saveOnly
+
     companion object {
-        fun fromApp(app: App): Download = Download(
+        fun fromApp(app: App, saveOnly: Boolean = false): Download = Download(
             app.packageName,
             app.versionCode,
             app.offerType,
@@ -80,7 +87,8 @@ data class Download(
             app.dependencies.dependentLibraries.map { SharedLib.fromApp(it) },
             app.targetSdk,
             Date().time,
-            app.requiresGMS()
+            app.requiresGMS(),
+            saveOnly
         )
 
         fun fromUpdate(update: Update): Download = Download(
