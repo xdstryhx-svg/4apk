@@ -95,7 +95,7 @@
     <string name="action_leave">"Leave"</string>
     <string name="action_logout">Log out</string>
     <string name="action_next">"Next"</string>
-    <string name="action_ok">"Okay"</string>
+    <string name="action_ok">"OK"</string>
     <string name="action_open">"Open"</string>
     <string name="action_pending">"Pending"</string>
     <string name="action_post">"Post"</string>

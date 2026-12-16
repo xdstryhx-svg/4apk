@@ -51,14 +51,15 @@ import com.aurora.store.compose.preview.ThemePreviewProvider
  * of the Column with proper vertical arrangement spacing in the AppDetailsScreen.
  * @param rating Rating of the app
  * @param featuredReviews Featured app reviews
- * @param onNavigateToDetailsReview Callback when the user navigates
+ * @param onNavigateToDetailsReview Callback when the user navigates to all reviews, or null if
+ * the session can't read them
  * @param windowAdaptiveInfo Adaptive window information
  */
 @Composable
 fun RatingAndReviews(
     rating: Rating,
     featuredReviews: List<Review> = emptyList(),
-    onNavigateToDetailsReview: () -> Unit = {},
+    onNavigateToDetailsReview: (() -> Unit)? = null,
     windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfoV2()
 ) {
     val stars = listOf(
@@ -78,7 +79,13 @@ fun RatingAndReviews(
         }
 
         else -> {
-            String.format(LocalLocale.current.platformLocale, "%.1f / 5.0", rating.average)
+            // Both numbers in the user's format, e.g. "3,9 / 5,0" and not "3,9 / 5.0"
+            String.format(
+                LocalLocale.current.platformLocale,
+                "%.1f / %.1f",
+                rating.average,
+                MAX_RATING
+            )
         }
     }
 
@@ -145,6 +152,8 @@ fun RatingAndReviews(
     }
 }
 
+private const val MAX_RATING = 5F
+
 @PreviewWrapper(ThemePreviewProvider::class)
 @Preview(showBackground = true)
 @Composable
@@ -160,6 +169,10 @@ private fun RatingAndReviewsPreview(@PreviewParameter(AppPreviewProvider::class)
     Column(
         verticalArrangement = Arrangement.spacedBy(dimensionResource(R.dimen.spacing_medium))
     ) {
-        RatingAndReviews(rating = app.rating, featuredReviews = reviews)
+        RatingAndReviews(
+            rating = app.rating,
+            featuredReviews = reviews,
+            onNavigateToDetailsReview = {}
+        )
     }
 }

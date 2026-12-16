@@ -5,7 +5,12 @@
 
 package com.aurora.store.data.providers
 
+import android.content.Context
+import androidx.core.content.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.aurora.store.util.Preferences
+import com.aurora.store.util.Preferences.PREFERENCE_LANGUAGES
 import com.google.common.truth.Truth.assertThat
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -28,29 +33,40 @@ class SpoofProviderTest {
     @Inject
     lateinit var spoofProvider: SpoofProvider
 
+    private val context: Context
+        get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    // The user's language list, put back after each test
+    private lateinit var storedLanguages: String
+
     @Before
     fun setup() {
         hiltAndroidRule.inject()
+        storedLanguages = Preferences.getString(context, PREFERENCE_LANGUAGES)
     }
 
     @After
     fun tearDown() {
-        spoofProvider.removeSpoofLocale()
+        // Written at once: the test process is killed as soon as the run ends
+        Preferences.getPrefs(context).edit(commit = true) {
+            if (storedLanguages.isBlank()) {
+                remove(PREFERENCE_LANGUAGES)
+            } else {
+                putString(PREFERENCE_LANGUAGES, storedLanguages)
+            }
+        }
         spoofProvider.removeSpoofDeviceProperties()
     }
 
     @Test
     fun testSpoofingDeviceLocale() {
-        assertThat(spoofProvider.isLocaleSpoofEnabled).isFalse()
-
-        spoofProvider.setSpoofLocale(Locale.JAPAN)
-        assertThat(spoofProvider.isLocaleSpoofEnabled).isTrue()
-        assertThat(spoofProvider.locale == Locale.JAPAN).isTrue()
+        spoofProvider.setLanguages(listOf(Locale.JAPAN))
+        assertThat(spoofProvider.locale).isEqualTo(Locale.JAPAN)
     }
 
     @Test
     fun testSpoofingDeviceLocaleDropsRegionUnknownToPlay() {
-        spoofProvider.setSpoofLocale(Locale.forLanguageTag("es-419"))
+        spoofProvider.setLanguages(listOf(Locale.forLanguageTag("es-419")))
         assertThat(spoofProvider.locale).isEqualTo(Locale.forLanguageTag("es"))
     }
 

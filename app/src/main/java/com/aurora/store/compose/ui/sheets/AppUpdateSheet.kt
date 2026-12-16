@@ -176,13 +176,16 @@ fun AppUpdateSheet(
                 }
             )
 
-            Item(
-                label = stringResource(R.string.action_uninstall),
-                onClick = {
-                    AppInstaller.uninstall(context, update.packageName)
-                    onDismiss()
-                }
-            )
+            // A system app without updates is the factory version, which can't be uninstalled
+            if (PackageUtil.canUninstall(context, update.packageName)) {
+                Item(
+                    label = stringResource(R.string.action_uninstall),
+                    onClick = {
+                        AppInstaller.uninstall(context, update.packageName)
+                        onDismiss()
+                    }
+                )
+            }
 
             Item(
                 label = stringResource(R.string.action_info),

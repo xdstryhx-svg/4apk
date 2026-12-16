@@ -35,8 +35,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -81,6 +83,12 @@ class BlacklistViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val blacklist = mutableStateListOf<String>()
+
+    /**
+     * Whether an import was stored, so the screen only confirms an import that took effect.
+     */
+    private val _importResult = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
+    val importResult = _importResult.asSharedFlow()
 
     init {
         blacklist.addAll(blacklistProvider.blacklist)
@@ -179,7 +187,7 @@ class BlacklistViewModel @Inject constructor(
     fun importBlacklist(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                context.contentResolver.openInputStream(uri)?.use {
+                requireNotNull(context.contentResolver.openInputStream(uri)).use {
                     val importedSet = json.decodeFromString<Set<String>>(
                         it.bufferedReader().readText()
                     )
@@ -195,8 +203,10 @@ class BlacklistViewModel @Inject constructor(
                         AuroraApp.events.send(BusEvent.Blacklisted(packageName))
                     }
                 }
+                _importResult.emit(true)
             } catch (exception: Exception) {
                 Log.e(TAG, "Failed to import blacklist", exception)
+                _importResult.emit(false)
             }
         }
     }

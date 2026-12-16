@@ -94,14 +94,33 @@ object OkHttpClientModule {
         val googleRootCerts = getGoogleRootCertHashes(context).map { "sha256/$it" }
             .toTypedArray()
 
-        return CertificatePinner.Builder()
+        return certificatePinner(*googleRootCerts)
+    }
+
+    /**
+     * Pins for every host the app talks to. Only the Google root pins come from the bundled
+     * [R.raw.google_roots_ca], which needs a [Context] to read, so they are passed in; this keeps
+     * the rest of the pins testable on the JVM.
+     */
+    internal fun certificatePinner(vararg googleRootCerts: String): CertificatePinner =
+        CertificatePinner.Builder()
             .add("**.googleapis.com", *googleRootCerts)
             .add("**.google.com", *googleRootCerts)
             .add("**.auroraoss.com", "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=")
             .add("gitlab.com", "sha256/x4QzPSC810K5/cMjb05Qm4k3Bw5zBn4lTdO/nEW/Td4=")
+            // Plexus uses Let's Encrypt. OkHttp checks the pins against the chain the device
+            // built, which ends at the first root the device trusts, so pin every ISRG root a
+            // Plexus chain can end at. Not the intermediates: Let's Encrypt picks one at random
+            // for every certificate. See https://letsencrypt.org/certificates/
+            // ISRG Root X1 (RSA): the only Let's Encrypt root Android 7.1.1 to 13 trust.
             .add("plexus.techlore.tech", "sha256/C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=")
+            // ISRG Root X2 (ECDSA): trusted since Android 14, so ECDSA chains end here.
+            .add("plexus.techlore.tech", "sha256/diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=")
+            // ISRG Root YE (ECDSA, Generation Y): ECDSA chains end here once trust stores add it.
+            .add("plexus.techlore.tech", "sha256/sCkq5UWXjg+7mKu9lMhhYF5bGLsy7VI/UNW3tccdR7w=")
+            // ISRG Root YR (RSA, Generation Y): RSA chains end here once trust stores add it.
+            .add("plexus.techlore.tech", "sha256/fk6IOKit1ild5647BH06ujSIq5XbCgqlbYl6ANhhi88=")
             .build()
-    }
 
     @Provides
     @Singleton

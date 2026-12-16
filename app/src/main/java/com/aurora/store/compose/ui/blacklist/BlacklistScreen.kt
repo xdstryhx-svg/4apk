@@ -79,15 +79,24 @@ fun BlacklistScreen(viewModel: BlacklistViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val installers by viewModel.installers.collectAsStateWithLifecycle()
 
+    LaunchedEffect(viewModel) {
+        viewModel.importResult.collect { imported ->
+            context.toast(
+                if (imported) {
+                    R.string.toast_black_import_success
+                } else {
+                    R.string.toast_black_import_failed
+                }
+            )
+        }
+    }
+
     ScreenContent(
         packages = packages,
         sortFilterState = state,
         installers = installers,
         isPackageBlacklisted = { pkgName -> pkgName in viewModel.blacklist },
-        onBlacklistImport = { uri ->
-            viewModel.importBlacklist(uri)
-            context.toast(R.string.toast_black_import_success)
-        },
+        onBlacklistImport = { uri -> viewModel.importBlacklist(uri) },
         onBlacklistExport = { uri ->
             viewModel.exportBlacklist(uri)
             context.toast(R.string.toast_black_export_success)

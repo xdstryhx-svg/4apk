@@ -177,6 +177,11 @@ class AppDetailsViewModel @Inject constructor(
     private val _canDownload = MutableStateFlow(false)
     val canDownload = _canDownload.asStateFlow()
 
+    // Whether the session can read reviews. A gplayapi-v4 anonymous session can't: every review
+    // call then fails with RequiresAccount, so the list of reviews could only show an error.
+    private val _canReadReviews = MutableStateFlow(false)
+    val canReadReviews = _canReadReviews.asStateFlow()
+
     private val download = combine(app, downloadHelper.downloadsList) { a, list ->
         if (a?.packageName.isNullOrBlank()) return@combine null
         list.find { d -> d.packageName == a.packageName }
@@ -228,7 +233,10 @@ class AppDetailsViewModel @Inject constructor(
 
     init {
         observeAppState()
-        viewModelScope.launch { _canDownload.value = playClient.supports(Capability.DOWNLOAD) }
+        viewModelScope.launch {
+            _canDownload.value = playClient.supports(Capability.DOWNLOAD)
+            _canReadReviews.value = playClient.supports(Capability.REVIEWS)
+        }
     }
 
     fun fetchAppDetails(packageName: String) {
@@ -497,6 +505,7 @@ class AppDetailsViewModel @Inject constructor(
 
     private fun fetchFeaturedReviews(packageName: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            if (!playClient.supports(Capability.REVIEWS)) return@launch
             try {
                 _featuredReviews.value = playClient.reviews.summary(packageName).reviews
             } catch (exception: Exception) {

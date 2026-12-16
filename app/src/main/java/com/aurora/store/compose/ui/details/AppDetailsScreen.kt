@@ -145,6 +145,7 @@ fun AppDetailsScreen(
     val installError by viewModel.installError.collectAsStateWithLifecycle()
     val suggestionsBundle by viewModel.suggestionsBundle.collectAsStateWithLifecycle()
     val canDownload by viewModel.canDownload.collectAsStateWithLifecycle()
+    val canReadReviews by viewModel.canReadReviews.collectAsStateWithLifecycle()
     val testingProgramUpdating by viewModel.testingProgramUpdating.collectAsStateWithLifecycle()
     val testingProgramSubscribed by
         viewModel.testingProgramSubscribed.collectAsStateWithLifecycle()
@@ -204,6 +205,7 @@ fun AppDetailsScreen(
                     isFavorite = favorite,
                     isAnonymous = viewModel.authProvider.isAnonymous,
                     canDownload = canDownload,
+                    canReadReviews = canReadReviews,
                     testingProgramUpdating = testingProgramUpdating,
                     testingProgramSubscribed = testingProgramSubscribed,
                     state = currentState,
@@ -310,6 +312,7 @@ private fun ScreenContentApp(
     isFavorite: Boolean = false,
     isAnonymous: Boolean = true,
     canDownload: Boolean = false,
+    canReadReviews: Boolean = true,
     testingProgramUpdating: Boolean = false,
     testingProgramSubscribed: Boolean? = null,
     state: AppState = AppState.Unavailable,
@@ -582,6 +585,13 @@ private fun ScreenContentApp(
         }
     }
 
+    // A system app without updates is the factory version, which can't be uninstalled. Checked
+    // again on every state, since uninstalling an update leaves exactly that behind.
+    @Composable
+    fun canUninstall(state: AppState): Boolean = remember(app.packageName, state) {
+        PackageUtil.canUninstall(context, app.packageName)
+    }
+
     @Composable
     fun SetupActions() {
         if (isChecking) {
@@ -626,7 +636,8 @@ private fun ScreenContentApp(
                         primaryActionDisplayName = stringResource(R.string.action_update),
                         secondaryActionDisplayName = stringResource(R.string.action_uninstall),
                         onPrimaryAction = ::onUpdateClicked,
-                        onSecondaryAction = onUninstall
+                        onSecondaryAction = onUninstall,
+                        isSecondaryActionEnabled = canUninstall(currentState)
                     )
                 }
 
@@ -639,7 +650,8 @@ private fun ScreenContentApp(
                         secondaryActionDisplayName = stringResource(R.string.action_uninstall),
                         onPrimaryAction = onOpen,
                         onSecondaryAction = onUninstall,
-                        isPrimaryActionEnabled = canOpen
+                        isPrimaryActionEnabled = canOpen,
+                        isSecondaryActionEnabled = canUninstall(currentState)
                     )
                 }
 
@@ -741,6 +753,7 @@ private fun ScreenContentApp(
                             rating = app.rating,
                             featuredReviews = featuredReviews,
                             onNavigateToDetailsReview = { showExtraPane(ExtraScreen.Review) }
+                                .takeIf { canReadReviews }
                         )
                     }
 
