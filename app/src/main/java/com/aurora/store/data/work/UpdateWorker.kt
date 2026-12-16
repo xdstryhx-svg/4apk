@@ -18,13 +18,12 @@ import com.aurora.extensions.TAG
 import com.aurora.extensions.isGrapheneOS
 import com.aurora.extensions.isHyperOS
 import com.aurora.extensions.isIgnoringBatteryOptimizations
-import com.aurora.gplayapi.PlayClient
 import com.aurora.gplayapi.PlayException
-import com.aurora.gplayapi.android.InstalledPatchBase
 import com.aurora.gplayapi.model.App
-import com.aurora.gplayapi.model.InstalledApp
 import com.aurora.store.BuildConfig
+import com.aurora.store.data.ExodusRepository
 import com.aurora.store.data.helper.DownloadHelper
+import com.aurora.store.data.helper.UpdateDetails
 import com.aurora.store.data.helper.UpdateHelper
 import com.aurora.store.data.installer.AppInstaller
 import com.aurora.store.data.model.BuildType
@@ -45,6 +44,7 @@ import com.aurora.store.util.Preferences
 import com.aurora.store.util.Preferences.PREFERENCE_SELF_UPDATE_ENABLED
 import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_AUTO
 import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_LAST_CHECKED
+import com.aurora.store.util.Preferences.PREFERENCE_UPDATES_WARN_TRACKERS
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.Locale
@@ -76,9 +76,10 @@ class UpdateWorker @AssistedInject constructor(
     private val updateDao: UpdateDao,
     private val ignoredUpdateDao: IgnoredUpdateDao,
     private val downloadHelper: DownloadHelper,
-    private val authProvider: AuthProvider,
+    authProvider: AuthProvider,
     tokenProvider: GoogleAccountTokenProvider,
-    private val playClient: PlayClient,
+    private val updateDetails: UpdateDetails,
+    private val exodusRepository: ExodusRepository,
     @Assisted private val context: Context,
     @Assisted workerParams: WorkerParameters
 ) : AuthWorker(authProvider, tokenProvider, context, workerParams) {
@@ -105,6 +106,9 @@ class UpdateWorker @AssistedInject constructor(
             Preferences.PREFERENCE_UPDATES_WARN_PERMISSIONS,
             false
         )
+
+    private val isWarnTrackersEnabled: Boolean
+        get() = Preferences.getBoolean(context, PREFERENCE_UPDATES_WARN_TRACKERS, false)
 
     private val isFDroidFilterEnabled: Boolean
         get() = Preferences.getBoolean(context, Preferences.PREFERENCE_FILTER_FDROID)
@@ -141,7 +145,7 @@ class UpdateWorker @AssistedInject constructor(
 
         try {
             // Ignored updates are still written to the database so the Updates screen can
-            // list them under "Ignored"; they are dropped here so they reach neither the
+            // list them under "Excluded"; they are dropped here so they reach neither the
             // notification nor the auto-install below.
             val ignoreRules = ignoredUpdateDao.ignoredUpdates().first().associateBy {
                 it.packageName
@@ -159,9 +163,10 @@ class UpdateWorker @AssistedInject constructor(
                 .filter { if (!isExtendedUpdateEnabled) it.hasValidCert else true }
                 .filterNot { it.isIgnoredBy(ignoreRules) }
 
-            // Incompatible updates (e.g. system app updates on HyperOS / GrapheneOS) are
-            // surfaced in the UI but excluded from notifications and auto-install.
-            val updates = allUpdates.filterNot { it.isIncompatible }
+            // Incompatible updates (e.g. system app updates on HyperOS / GrapheneOS, or apps
+            // Play does not deliver to this device) are surfaced in the UI but excluded from
+            // notifications and auto-install.
+            val updates = allUpdates.filterNot { it.isIncompatible || it.isUnavailableForDevice }
 
             if (updates.isEmpty() || updateMode == UpdateMode.CHECK_ONLY) {
                 Log.i(TAG, "Found ${updates.size} updates")
@@ -182,9 +187,13 @@ class UpdateWorker @AssistedInject constructor(
             val filteredUpdates = updates
                 .filter { it.hasValidCert }
                 .filterNot { it.isSelfUpdate(context) }
+                // An update that adds trackers is held back like one that requests new
+                // permissions: it is notified, and updating it in the app shows the warning.
+                // Exodus Privacy is only asked about updates that could be installed silently.
                 .partition {
                     AppInstaller.canInstallSilently(context, it.packageName, it.targetSdk) &&
-                        !(isWarnPermissionsEnabled && it.newPermissions.isNotEmpty())
+                        !(isWarnPermissionsEnabled && it.newPermissions.isNotEmpty()) &&
+                        !(isWarnTrackersEnabled && addsTrackers(it))
                 }
 
             // Notify about apps that cannot be auto-updated
@@ -266,10 +275,8 @@ class UpdateWorker @AssistedInject constructor(
                 emptySet()
             }
 
-            val updates = playClient.apps.details(
-                filteredPackages,
-                installed = installedApps(filteredPackages)
-            )
+            val apps = updateDetails.details(filteredPackages)
+            val updates = apps
                 .filter { it.displayName.isNotEmpty() }
                 .filter { PackageUtil.isUpdatable(context, it.packageName, it.versionCode) }
                 .toMutableList()
@@ -296,21 +303,6 @@ class UpdateWorker @AssistedInject constructor(
             }.sortedBy { it.displayName.lowercase(Locale.getDefault()) }
         }
     }
-
-    /**
-     * The installed copy of each of [packageNames], sent with the update check so Play prices
-     * each update as a patch against it; a package whose copy cannot be read is checked without
-     * one. Reads each base APK's manifest and signing block, so call it off the main thread.
-     */
-    private fun installedApps(packageNames: List<String>): List<InstalledApp> =
-        packageNames.distinct().mapNotNull { packageName ->
-            try {
-                InstalledPatchBase.installedApp(context, packageName)
-            } catch (exception: Exception) {
-                Log.w(TAG, "Failed to read the installed copy of $packageName", exception)
-                null
-            }
-        }
 
     /**
      * Fetches Aurora Store's own update from the bundled release/nightly feed and maps
@@ -351,6 +343,11 @@ class UpdateWorker @AssistedInject constructor(
         Log.i(TAG, "No self-updates found!")
         return@withContext null
     }
+
+    private suspend fun addsTrackers(update: Update): Boolean = exodusRepository.newTrackers(
+        update.packageName,
+        PackageUtil.getInstalledVersionCode(context, update.packageName)
+    ).isNotEmpty()
 
     private fun notifyUpdates(updates: List<Update>) {
         with(context.getSystemService<NotificationManager>()!!) {

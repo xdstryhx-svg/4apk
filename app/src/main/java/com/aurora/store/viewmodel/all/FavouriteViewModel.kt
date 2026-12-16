@@ -158,11 +158,11 @@ class FavouriteViewModel @Inject constructor(
                     needsInstall && acquirable
                 }
 
-                val pendingSizes = installable
+                val pending = installable
                     .filter { downloadHelper.needsDownload(it.packageName, it.versionCode) }
-                    .map { it.size }
+                    .map { it.displayName to it.size }
 
-                val requirement = StorageUtil.check(context, pendingSizes)
+                val requirement = StorageUtil.checkQueue(context, pending)
                 if (!requirement.isSufficient) {
                     _storageWarning.emit(requirement)
                     return@launch

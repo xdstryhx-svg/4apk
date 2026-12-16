@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurora.store.data.AccountRepository
 import com.aurora.store.data.helper.DownloadHelper
+import com.aurora.store.data.helper.UpdateDetails
 import com.aurora.store.data.helper.UpdateHelper
 import com.aurora.store.data.providers.BlacklistProvider
 import com.aurora.store.data.room.update.Update
@@ -23,6 +24,7 @@ class AppUpdateViewModel @Inject constructor(
     val blacklistProvider: BlacklistProvider,
     private val updateHelper: UpdateHelper,
     private val downloadHelper: DownloadHelper,
+    private val updateDetails: UpdateDetails,
     accountRepository: AccountRepository
 ) : ViewModel() {
 
@@ -39,6 +41,8 @@ class AppUpdateViewModel @Inject constructor(
 
     /** Downloads this update using a chosen account, recording the per-app binding. */
     fun updateWithAccount(update: Update, accountId: String) {
-        viewModelScope.launch { downloadHelper.enqueueUpdate(update, accountId) }
+        viewModelScope.launch {
+            downloadHelper.enqueueUpdate(updateDetails.newest(update), accountId)
+        }
     }
 }
