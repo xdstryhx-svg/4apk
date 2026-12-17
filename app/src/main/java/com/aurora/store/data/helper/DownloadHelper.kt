@@ -37,6 +37,7 @@ import com.aurora.store.util.PathUtil
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.launchIn
@@ -107,6 +108,9 @@ class DownloadHelper @Inject constructor(
      * Removes failed download from the queue and starts observing for newly enqueued apps.
      */
     fun init() {
+        // Listen before anything else: an install that finished while Aurora wasn't running
+        // starts the app for its result, and the event bus keeps no history for late listeners
+        observeInstalls()
         AuroraApp.scope.launch {
             val downloads = downloadDao.downloads().firstOrNull() ?: emptyList()
             cancelFailedDownloads(downloads)
@@ -115,7 +119,6 @@ class DownloadHelper @Inject constructor(
             recoverStalledInstalls(downloads)
         }.invokeOnCompletion {
             observeDownloads()
-            observeInstalls()
         }
     }
 
@@ -182,9 +185,9 @@ class DownloadHelper @Inject constructor(
      *   [DownloadStatus.AWAITING_INSTALL] so the downloaded files can be re-installed without
      *   re-downloading.
      */
-    private fun observeInstalls() {
-        AuroraApp.events.installerEvent.onEach { event ->
-            val existing = getDownload(event.packageName) ?: return@onEach
+    private fun observeInstalls() = AuroraApp.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        AuroraApp.events.installerEvent.collect { event ->
+            val existing = getDownload(event.packageName) ?: return@collect
             when (event) {
                 is InstallerEvent.Installing -> if (existing.status == DownloadStatus.COMPLETED) {
                     downloadDao.updateStatus(event.packageName, DownloadStatus.INSTALLING)
@@ -212,7 +215,7 @@ class DownloadHelper @Inject constructor(
 
                 else -> {}
             }
-        }.launchIn(AuroraApp.scope)
+        }
     }
 
     private fun observeDownloads() {
