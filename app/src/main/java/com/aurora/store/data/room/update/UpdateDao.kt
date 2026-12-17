@@ -18,7 +18,7 @@ interface UpdateDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(updates: List<Update>)
 
-    @Query("SELECT * FROM `update` ORDER BY displayName ASC")
+    @Query("SELECT * FROM `update` ORDER BY displayName COLLATE NOCASE ASC")
     fun updates(): Flow<List<Update>>
 
     @Query("DELETE FROM `update` WHERE packageName = :packageName")
