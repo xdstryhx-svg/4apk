@@ -474,8 +474,8 @@ class AppDetailsViewModel @Inject constructor(
 
     // COMPLETED is bridged to Installing so the UI doesn't briefly fall back to the
     // install action between download finishing and the installer's first event.
-    // A stale COMPLETED row after install actually finished is handled by the
-    // isInstalled check.
+    // A stale COMPLETED row after install actually finished is handled by checking
+    // for the download's version: during an update the older version is installed.
     private fun stateFromDownload(download: Download): AppState = when (download.status) {
         DownloadStatus.DOWNLOADING -> AppState.Downloading(
             download.progress.toFloat(),
@@ -490,7 +490,13 @@ class AppDetailsViewModel @Inject constructor(
         DownloadStatus.VERIFYING -> AppState.Verifying
 
         DownloadStatus.COMPLETED,
-        DownloadStatus.INSTALLING -> if (isInstalled) defaultAppState else AppState.Installing(0F)
+        DownloadStatus.INSTALLING -> if (
+            PackageUtil.isInstalled(context, download.packageName, download.versionCode)
+        ) {
+            defaultAppState
+        } else {
+            AppState.Installing(0F)
+        }
 
         else -> defaultAppState
     }
