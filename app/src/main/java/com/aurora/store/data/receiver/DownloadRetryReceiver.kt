@@ -31,13 +31,14 @@ class DownloadRetryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val packageName = intent?.getStringExtra(DownloadHelper.PACKAGE_NAME) ?: ""
 
-        if (packageName.isNotBlank()) {
+        val versionCode = intent?.getLongExtra(DownloadHelper.VERSION_CODE, -1) ?: -1
+        if (packageName.isNotBlank() && versionCode != -1L) {
             Log.d(TAG, "Received retry request for $packageName")
             // Clear the failure notification immediately for responsive feedback; the
             // download worker re-posts progress once it runs.
-            NotificationUtil.clearAppNotification(context, packageName)
+            NotificationUtil.clearAppNotification(context, packageName, versionCode)
             AuroraApp.scope.launch(Dispatchers.IO) {
-                downloadHelper.retryDownload(packageName)
+                downloadHelper.retryDownload(packageName, versionCode)
             }
         }
     }

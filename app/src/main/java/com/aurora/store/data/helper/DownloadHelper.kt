@@ -57,10 +57,10 @@ class DownloadHelper @Inject constructor(
     companion object {
         const val DOWNLOAD_WORKER = "DOWNLOAD_WORKER"
         const val PACKAGE_NAME = "PACKAGE_NAME"
+        const val VERSION_CODE = "VERSION_CODE"
 
         private const val DOWNLOAD_APP = "DOWNLOAD_APP"
         private const val DOWNLOAD_UPDATE = "DOWNLOAD_UPDATE"
-        private const val VERSION_CODE = "VERSION_CODE"
     }
 
     // Single stable StateFlow shared across consumers. Previously a `get()` accessor that
@@ -79,7 +79,7 @@ class DownloadHelper @Inject constructor(
         }
         val direction = if (ascending) "ASC" else "DESC"
         return downloadDao.pagedDownloads(
-            SimpleSQLiteQuery("SELECT * FROM download ORDER BY $column $direction, packageName")
+            SimpleSQLiteQuery("SELECT * FROM download ORDER BY $column $direction, packageName, versionCode")
         )
     }
 
@@ -87,19 +87,18 @@ class DownloadHelper @Inject constructor(
         .stateIn(AuroraApp.scope, SharingStarted.WhileSubscribed(), emptyList())
 
     /**
-     * One-shot read of the current download record for [packageName], if any.
+     * One-shot read of the download record for [packageName] at [versionCode], if any.
      */
-    suspend fun getDownload(packageName: String): Download? =
-        runCatching { downloadDao.getDownload(packageName) }.getOrNull()
+    suspend fun getDownload(packageName: String, versionCode: Long): Download? =
+        runCatching { downloadDao.getDownload(packageName, versionCode) }.getOrNull()
 
     /**
      * Whether [enqueue] would actually fetch files for [packageName] at [versionCode], rather
      * than install what an earlier download already left on disk.
      */
     suspend fun needsDownload(packageName: String, versionCode: Long): Boolean {
-        val existing = getDownload(packageName)
+        val existing = getDownload(packageName, versionCode)
         return existing == null ||
-            existing.versionCode != versionCode ||
             !existing.canInstall(context)
     }
 
@@ -126,9 +125,9 @@ class DownloadHelper @Inject constructor(
                 !PackageUtil.isInstalled(context, it.packageName, it.versionCode)
         }.forEach {
             Log.i(TAG, "Recovering stalled install for ${it.packageName}")
-            downloadDao.updateStatus(it.packageName, DownloadStatus.AWAITING_INSTALL)
+            downloadDao.updateStatus(it.packageName, it.versionCode, DownloadStatus.AWAITING_INSTALL)
             WorkManager.getInstance(context)
-                .cancelAllWorkByTag("$PACKAGE_NAME:${it.packageName}")
+                .cancelUniqueWork("$DOWNLOAD_WORKER/${it.key}")
         }
     }
 
@@ -147,9 +146,9 @@ class DownloadHelper @Inject constructor(
             it.packageName == context.packageName && it.status == DownloadStatus.INSTALLING
         }?.let {
             Log.i(TAG, "Finalizing stale self-update install for ${it.packageName}")
-            downloadDao.updateStatus(it.packageName, DownloadStatus.INSTALLED)
+            downloadDao.updateStatus(it.packageName, it.versionCode, DownloadStatus.INSTALLED)
             WorkManager.getInstance(context)
-                .cancelAllWorkByTag("$PACKAGE_NAME:${it.packageName}")
+                .cancelUniqueWork("$DOWNLOAD_WORKER/${it.key}")
         }
     }
 
@@ -166,14 +165,26 @@ class DownloadHelper @Inject constructor(
      */
     private fun observeInstalls() {
         AuroraApp.events.installerEvent.onEach { event ->
-            val existing = getDownload(event.packageName) ?: return@onEach
+            val versionCode = event.versionCode ?: if (event is InstallerEvent.Installed) {
+                PackageUtil.getInstalledVersionCode(context, event.packageName)
+            } else {
+                downloadDao.downloads().firstOrNull()?.singleOrNull {
+                    it.packageName == event.packageName &&
+                        it.status in setOf(
+                            DownloadStatus.COMPLETED,
+                            DownloadStatus.INSTALLING,
+                            DownloadStatus.AWAITING_INSTALL
+                        )
+                }?.versionCode ?: return@onEach
+            }
+            val existing = getDownload(event.packageName, versionCode) ?: return@onEach
             when (event) {
                 is InstallerEvent.Installing -> if (existing.status == DownloadStatus.COMPLETED) {
-                    downloadDao.updateStatus(event.packageName, DownloadStatus.INSTALLING)
+                    downloadDao.updateStatus(event.packageName, versionCode, DownloadStatus.INSTALLING)
                 }
 
                 is InstallerEvent.Installed -> if (existing.status != DownloadStatus.INSTALLED) {
-                    downloadDao.updateStatus(event.packageName, DownloadStatus.INSTALLED)
+                    downloadDao.updateStatus(event.packageName, versionCode, DownloadStatus.INSTALLED)
                 }
 
                 is InstallerEvent.Failed -> if (
@@ -184,6 +195,7 @@ class DownloadHelper @Inject constructor(
                 ) {
                     downloadDao.updateStatus(
                         event.packageName,
+                        versionCode,
                         if (existing.hasDownloadedFiles(context)) {
                             DownloadStatus.AWAITING_INSTALL
                         } else {
@@ -273,8 +285,8 @@ class DownloadHelper @Inject constructor(
      * gone, falls through and is (re)enqueued.
      */
     private suspend fun enqueue(download: Download) {
-        val existing = getDownload(download.packageName)
-        if (existing != null && existing.versionCode == download.versionCode) {
+        val existing = getDownload(download.packageName, download.versionCode)
+        if (existing != null) {
             if (existing.canInstall(context)) {
                 Log.i(TAG, "${download.packageName} already downloaded, installing directly")
                 runCatching {
@@ -293,17 +305,17 @@ class DownloadHelper @Inject constructor(
         downloadDao.insert(download)
     }
 
-    suspend fun installPending(packageName: String): Boolean {
-        val existing = getDownload(packageName) ?: return false
+    suspend fun installPending(packageName: String, versionCode: Long): Boolean {
+        val existing = getDownload(packageName, versionCode) ?: return false
         if (!existing.canInstall(context)) {
             // Auto-delete may have removed the APKs after an earlier install attempt. Nothing
             // is installable, so re-download rather than leaving the action doing nothing.
             Log.i(TAG, "Files for $packageName are gone, re-queueing download")
-            retryDownload(packageName)
+            retryDownload(packageName, versionCode)
             return false
         }
         Log.i(TAG, "Re-triggering install for $packageName")
-        NotificationUtil.clearAppNotification(context, packageName)
+        NotificationUtil.clearAppNotification(context, packageName, versionCode)
         return runCatching {
             appInstaller.getPreferredInstaller(notifyOnFallback = true).install(existing)
             true
@@ -316,7 +328,7 @@ class DownloadHelper @Inject constructor(
     suspend fun dismissPendingInstall(packageName: String, versionCode: Long) {
         Log.i(TAG, "Dismissing pending install for $packageName")
         runCatching { appInstaller.getPreferredInstaller().cancelInstall(packageName) }
-        NotificationUtil.clearAppNotification(context, packageName)
+        NotificationUtil.clearAppNotification(context, packageName, versionCode)
         clearDownload(packageName, versionCode)
     }
 
@@ -326,34 +338,36 @@ class DownloadHelper @Inject constructor(
      * re-installs without re-downloading. No-op if the download is already active.
      * @param packageName Name of the package to retry
      */
-    suspend fun retryDownload(packageName: String) {
-        val existing = getDownload(packageName) ?: return
+    suspend fun retryDownload(packageName: String, versionCode: Long) {
+        val existing = getDownload(packageName, versionCode) ?: return
         if (existing.isActive) {
             Log.i(TAG, "Skipping retry for $packageName; already ${existing.status}")
             return
         }
         Log.i(TAG, "Retrying download for $packageName")
-        downloadDao.updateStatus(packageName, DownloadStatus.QUEUED)
+        downloadDao.updateStatus(packageName, versionCode, DownloadStatus.QUEUED)
     }
 
     /**
      * Cancels the download for the given package
      * @param packageName Name of the package to cancel download
      */
-    suspend fun cancelDownload(packageName: String) {
+    suspend fun cancelDownload(packageName: String, versionCode: Long) {
         Log.i(TAG, "Cancelling download for $packageName")
-        WorkManager.getInstance(context).cancelAllWorkByTag("$PACKAGE_NAME:$packageName")
-        // Abandon any session already staged for install so we don't leak it.
-        runCatching { appInstaller.getPreferredInstaller().cancelInstall(packageName) }
-        downloadDao.updateStatus(packageName, DownloadStatus.CANCELLED)
+        WorkManager.getInstance(context).cancelUniqueWork("$DOWNLOAD_WORKER/$packageName/$versionCode")
+        val existing = getDownload(packageName, versionCode)
+        if (existing?.status in setOf(DownloadStatus.INSTALLING, DownloadStatus.AWAITING_INSTALL)) {
+            runCatching { appInstaller.getPreferredInstaller().cancelInstall(packageName) }
+        }
+        downloadDao.updateStatus(packageName, versionCode, DownloadStatus.CANCELLED)
     }
 
     /**
      * Removes the download record from the database without deleting downloaded files.
      * @param packageName Name of the package
      */
-    suspend fun removeDownload(packageName: String) {
-        downloadDao.delete(packageName)
+    suspend fun removeDownload(packageName: String, versionCode: Long) {
+        downloadDao.delete(packageName, versionCode)
     }
 
     /**
@@ -363,7 +377,7 @@ class DownloadHelper @Inject constructor(
      */
     suspend fun clearDownload(packageName: String, versionCode: Long) {
         Log.i(TAG, "Clearing downloads for $packageName ($versionCode)")
-        downloadDao.delete(packageName)
+        downloadDao.delete(packageName, versionCode)
         PathUtil.getAppDownloadDir(context, packageName, versionCode)
             .deleteRecursively()
     }
@@ -402,7 +416,7 @@ class DownloadHelper @Inject constructor(
             ?.filter { it.status in cancellableStatuses }
             ?.filter { if (updatesOnly) it.isInstalled else true }
             ?.forEach {
-                downloadDao.updateStatus(it.packageName, DownloadStatus.CANCELLED)
+                downloadDao.updateStatus(it.packageName, it.versionCode, DownloadStatus.CANCELLED)
             }
 
         WorkManager.getInstance(context)
@@ -413,15 +427,17 @@ class DownloadHelper @Inject constructor(
         val workManager = WorkManager.getInstance(context)
 
         downloadList.filter { it.isRunning }.forEach {
-            workManager.getWorkInfosByTagFlow("$PACKAGE_NAME:${it.packageName}").firstOrNull()
+            workManager.getWorkInfosForUniqueWorkFlow("$DOWNLOAD_WORKER/${it.key}").firstOrNull()
                 ?.all { workInfo -> workInfo.state.isFinished }
-                ?.run { downloadDao.updateStatus(it.packageName, DownloadStatus.FAILED) }
+                ?.takeIf { finished -> finished }
+                ?.run { downloadDao.updateStatus(it.packageName, it.versionCode, DownloadStatus.FAILED) }
         }
     }
 
     private fun trigger(download: Download) {
         val inputData = Data.Builder()
             .putString(PACKAGE_NAME, download.packageName)
+            .putLong(VERSION_CODE, download.versionCode)
             .build()
 
         // Require connectivity so the worker doesn't spin up (or keep running) without a
@@ -433,6 +449,7 @@ class DownloadHelper @Inject constructor(
 
         val work = OneTimeWorkRequestBuilder<DownloadWorker>()
             .addTag(DOWNLOAD_WORKER)
+            .addTag("$DOWNLOAD_WORKER/${download.key}")
             .addTag("$PACKAGE_NAME:${download.packageName}")
             .addTag("$VERSION_CODE:${download.versionCode}")
             .addTag(if (download.isInstalled) DOWNLOAD_UPDATE else DOWNLOAD_APP)

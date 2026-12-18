@@ -24,21 +24,32 @@ sealed class AuthEvent : Event() {
     data class SessionExpired(val packageName: String? = null) : AuthEvent()
 }
 
-open class InstallerEvent(open val packageName: String) : Event() {
-    data class Installed(override val packageName: String) : InstallerEvent(packageName)
+open class InstallerEvent(
+    open val packageName: String,
+    open val versionCode: Long? = null
+) : Event() {
+    data class Installed(
+        override val packageName: String,
+        override val versionCode: Long? = null
+    ) : InstallerEvent(packageName, versionCode)
     data class Uninstalled(override val packageName: String) : InstallerEvent(packageName)
 
     data class Installing(
         override val packageName: String,
-        val progress: Float = 0.0F
-    ) : InstallerEvent(packageName)
+        val progress: Float = 0.0F,
+        override val versionCode: Long? = null
+    ) : InstallerEvent(packageName, versionCode)
 
-    data class PendingUserAction(override val packageName: String) : InstallerEvent(packageName)
+    data class PendingUserAction(
+        override val packageName: String,
+        override val versionCode: Long? = null
+    ) : InstallerEvent(packageName, versionCode)
 
     data class Failed(
         override val packageName: String,
         val error: String? = null,
         val extra: String? = null,
-        val cancelled: Boolean = false
-    ) : InstallerEvent(packageName)
+        val cancelled: Boolean = false,
+        override val versionCode: Long? = null
+    ) : InstallerEvent(packageName, versionCode)
 }

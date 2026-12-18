@@ -55,7 +55,7 @@ fun UpdatesScreen(
                 it.packageName == update.packageName &&
                     it.versionCode == update.versionCode
             }?.let {
-                if (it.isAwaitingInstall && it.packageName in installing) {
+                if (it.isAwaitingInstall && it.key in installing) {
                     it.copy(status = DownloadStatus.INSTALLING)
                 } else {
                     it

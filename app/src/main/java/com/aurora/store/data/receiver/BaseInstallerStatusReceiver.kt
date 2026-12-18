@@ -79,27 +79,27 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
                 }
 
                 AuroraApp.enqueuedInstalls.remove(packageName)
-                InstallerBase.notifyInstallation(context, displayName, packageName)
+                InstallerBase.notifyInstallation(context, displayName, packageName, versionCode)
 
                 if (Preferences.getBoolean(context, PREFERENCE_AUTO_DELETE)) {
                     PathUtil.getAppDownloadDir(context, packageName, versionCode)
                         .deleteRecursively()
                 }
 
-                return postStatus(status, packageName, extra, context)
+                return postStatus(status, packageName, extra, context, versionCode)
             }
 
             if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                parkAwaitingInstall(context, packageName)
-                AuroraApp.events.send(InstallerEvent.PendingUserAction(packageName))
+                parkAwaitingInstall(context, packageName, versionCode)
+                AuroraApp.events.send(InstallerEvent.PendingUserAction(packageName, versionCode))
                 doAppropriatePrompt(context, intent, sessionId)
             } else {
                 AuroraApp.enqueuedInstalls.remove(packageName)
                 if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
-                    notifyUser(context, packageName, displayName, status)
+                    notifyUser(context, packageName, displayName, status, versionCode)
                 }
 
-                postStatus(status, packageName, extra, context)
+                postStatus(status, packageName, extra, context, versionCode)
 
                 // No download matches a shared library, so its failure goes to the app needing it
                 val mainPackageName = intent.getStringExtra(EXTRA_MAIN_PACKAGE_NAME)
@@ -111,18 +111,18 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun parkAwaitingInstall(context: Context, packageName: String) {
+    private fun parkAwaitingInstall(context: Context, packageName: String, versionCode: Long) {
         val downloadDao = EntryPointAccessors
             .fromApplication(context, InstallerStatusEntryPoint::class.java)
             .downloadDao()
 
         AuroraApp.scope.launch {
             runCatching {
-                val existing = downloadDao.getDownload(packageName)
+                val existing = downloadDao.getDownload(packageName, versionCode)
                 // A stale session can report back while a newer version is mid-download; parking
                 // the row then would clobber that download and free the serialization slot.
                 if (existing.status != DownloadStatus.INSTALLED && !existing.isActive) {
-                    downloadDao.updateStatus(packageName, DownloadStatus.AWAITING_INSTALL)
+                    downloadDao.updateStatus(packageName, versionCode, DownloadStatus.AWAITING_INSTALL)
                 }
             }.onFailure { Log.e(TAG, "Failed to park $packageName", it) }
         }
@@ -132,13 +132,15 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
         context: Context,
         packageName: String,
         displayName: String,
-        status: Int
+        status: Int,
+        versionCode: Long
     ) {
         NotificationUtil.notifyInstallFailed(
             context,
             packageName,
             displayName,
-            InstallerBase.getErrorString(context, status)
+            InstallerBase.getErrorString(context, status),
+            versionCode
         )
     }
 
@@ -166,7 +168,8 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
                     context = context,
                     packageName = packageName,
                     displayName = intent.getStringExtra(EXTRA_DISPLAY_NAME) ?: packageName,
-                    confirmIntent = launchIntent
+                    confirmIntent = launchIntent,
+                    versionCode = intent.getLongExtra(EXTRA_VERSION_CODE, -1)
                 )
                 return@runOnUiThread
             }
@@ -183,16 +186,24 @@ abstract class BaseInstallerStatusReceiver : BroadcastReceiver() {
         promptUser(context, intent)
     }
 
-    open fun postStatus(status: Int, packageName: String, extra: String?, context: Context) {
+    open fun postStatus(
+        status: Int,
+        packageName: String,
+        extra: String?,
+        context: Context,
+        versionCode: Long? = null
+    ) {
         val event = when (status) {
             PackageInstaller.STATUS_SUCCESS -> InstallerEvent.Installed(
-                packageName = packageName
+                packageName = packageName,
+                versionCode = versionCode
             )
 
             else -> InstallerEvent.Failed(
                 packageName = packageName,
                 error = InstallerBase.getErrorString(context, status),
                 extra = extra,
+                versionCode = versionCode,
                 cancelled = status == PackageInstaller.STATUS_FAILURE_ABORTED
             )
         }

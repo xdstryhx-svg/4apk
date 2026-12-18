@@ -123,9 +123,9 @@ class MicroGViewModel @Inject constructor(
 
         viewModelScope.launch {
             bundle.forEach { apk ->
-                val download = downloadHelper.getDownload(apk.packageName)
+                val download = downloadHelper.getDownload(apk.packageName, apk.versionCode)
                 if (download?.status == DownloadStatus.COMPLETED && !isBundleApkInstalled(apk)) {
-                    downloadHelper.removeDownload(apk.packageName)
+                    downloadHelper.removeDownload(apk.packageName, apk.versionCode)
                 }
             }
 
@@ -133,9 +133,9 @@ class MicroGViewModel @Inject constructor(
                 downloadHelper.downloadsList,
                 networkProvider.status.onStart { emit(NetworkStatus.AVAILABLE) }
             ) { downloads, network ->
-                val byPackage = downloads.associateBy { it.packageName }
+                val byPackage = downloads.associateBy { it.packageName to it.versionCode }
                 MicroGUIState(
-                    items = bundle.map { apk -> buildItem(apk, byPackage[apk.packageName]) },
+                    items = bundle.map { apk -> buildItem(apk, byPackage[apk.packageName to apk.versionCode]) },
                     isOnline = network == NetworkStatus.AVAILABLE
                 )
             }.onEach { uiState = it }.launchIn(viewModelScope)
@@ -151,7 +151,7 @@ class MicroGViewModel @Inject constructor(
     fun retryDownload() {
         viewModelScope.launch(Dispatchers.IO) {
             bundle.forEach { apk ->
-                downloadHelper.getDownload(apk.packageName)?.takeIf { it.isFinished }?.let {
+                downloadHelper.getDownload(apk.packageName, apk.versionCode)?.takeIf { it.isFinished }?.let {
                     downloadHelper.clearDownload(apk.packageName, apk.versionCode)
                 }
                 enqueueIfNeeded(apk)
@@ -161,7 +161,7 @@ class MicroGViewModel @Inject constructor(
 
     private suspend fun enqueueIfNeeded(apk: ExternalApk) {
         if (isBundleApkInstalled(apk)) {
-            AuroraApp.events.send(InstallerEvent.Installed(apk.packageName))
+            AuroraApp.events.send(InstallerEvent.Installed(apk.packageName, apk.versionCode))
         } else {
             downloadHelper.enqueueStandalone(apk)
         }
@@ -178,7 +178,7 @@ class MicroGViewModel @Inject constructor(
     private fun handleUninstall(packageName: String) {
         val apk = bundle.find { it.packageName == packageName } ?: return
         viewModelScope.launch {
-            downloadHelper.removeDownload(packageName)
+            downloadHelper.removeDownload(packageName, apk.versionCode)
             uiState = uiState.copy(
                 items = uiState.items.map { item ->
                     if (item.packageName == apk.packageName) {

@@ -14,7 +14,7 @@ sealed class NotificationEntry {
     abstract val timestamp: Long
 
     data class PendingInstall(val download: Download) : NotificationEntry() {
-        override val id get() = "install:${download.packageName}"
+        override val id get() = "install:${download.key}"
         override val timestamp get() = download.downloadedAt
     }
 

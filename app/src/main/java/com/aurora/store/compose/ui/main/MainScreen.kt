@@ -328,12 +328,16 @@ fun MainScreen(
                                 }
                             },
                             onCancelUpdate = { packageName ->
-                                if (downloads.any {
-                                        it.packageName == packageName && !it.isFinished
-                                    }
-                                ) {
+                                val download = downloads.find { download ->
+                                    download.packageName == packageName &&
+                                        updates?.any {
+                                            it.packageName == packageName &&
+                                                it.versionCode == download.versionCode
+                                        } == true && !download.isFinished
+                                }
+                                if (download != null) {
                                     checkingJobs.remove(packageName)
-                                    updatesViewModel.cancelDownload(packageName)
+                                    updatesViewModel.cancelDownload(packageName, download.versionCode)
                                 } else {
                                     checkingJobs.remove(packageName)?.cancel()
                                 }

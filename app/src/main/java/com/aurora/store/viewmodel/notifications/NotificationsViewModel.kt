@@ -53,12 +53,16 @@ class NotificationsViewModel @Inject constructor(
     init {
         AuroraApp.events.installerEvent.onEach { event ->
             _installing.update {
+                val key = event.versionCode?.let { versionCode ->
+                    "${event.packageName}/$versionCode"
+                } ?: it.singleOrNull { key -> key.startsWith("${event.packageName}/") }
+                if (key == null) return@update it
                 when (event) {
-                    is InstallerEvent.Installing -> it + event.packageName
+                    is InstallerEvent.Installing -> it + key
                     // Pending user action deliberately doesn't clear: the session is still
                     // ours, and dropping it here flickered the indicator off and on again.
                     is InstallerEvent.Installed, is InstallerEvent.Failed ->
-                        it - event.packageName
+                        it - key
 
                     else -> it
                 }
@@ -66,15 +70,16 @@ class NotificationsViewModel @Inject constructor(
         }.launchIn(viewModelScope)
     }
 
-    fun install(packageName: String) {
+    fun install(packageName: String, versionCode: Long) {
         // Marked before handing off: staging a large session takes seconds, and a silent
         // install reports no progress at all, so events alone would show nothing.
-        _installing.update { it + packageName }
+        val key = "$packageName/$versionCode"
+        _installing.update { it + key }
         // Off the main thread: staging a session copies every APK, which blocks recomposition
         // (and risks an ANR) for as long as the app is large.
         viewModelScope.launch(Dispatchers.IO + NonCancellable) {
-            if (!downloadHelper.installPending(packageName)) {
-                _installing.update { it - packageName }
+            if (!downloadHelper.installPending(packageName, versionCode)) {
+                _installing.update { it - key }
             }
         }
     }

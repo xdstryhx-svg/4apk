@@ -55,7 +55,7 @@ fun NotificationsScreen(
     ScreenContent(
         entries = entries,
         installing = installing,
-        onInstall = { viewModel.install(it.download.packageName) },
+        onInstall = { viewModel.install(it.download.packageName, it.download.versionCode) },
         onDismiss = { viewModel.dismiss(it) },
         onClick = { entry ->
             viewModel.markRead(entry)
@@ -101,7 +101,7 @@ private fun ScreenContent(
                     is NotificationEntry.PendingInstall -> PendingInstallItem(
                         modifier = Modifier.animateItem(),
                         download = entry.download,
-                        isInstalling = entry.download.packageName in installing,
+                        isInstalling = entry.download.key in installing,
                         onInstall = { onInstall(entry) },
                         onDismiss = { onDismiss(entry) },
                         onClick = { onClick(entry) }

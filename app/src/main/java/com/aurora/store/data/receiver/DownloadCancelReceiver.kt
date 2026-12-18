@@ -24,12 +24,13 @@ class DownloadCancelReceiver : BroadcastReceiver() {
     lateinit var downloadHelper: DownloadHelper
 
     override fun onReceive(context: Context, intent: Intent?) {
-        val packageName: String = intent?.getStringExtra("PACKAGE_NAME") ?: ""
+        val packageName: String = intent?.getStringExtra(DownloadHelper.PACKAGE_NAME) ?: ""
 
-        if (packageName.isNotBlank()) {
+        val versionCode = intent?.getLongExtra(DownloadHelper.VERSION_CODE, -1) ?: -1
+        if (packageName.isNotBlank() && versionCode != -1L) {
             Log.d(TAG, "Received cancel download request for $packageName")
             AuroraApp.scope.launch(Dispatchers.IO) {
-                downloadHelper.cancelDownload(packageName)
+                downloadHelper.cancelDownload(packageName, versionCode)
             }
         }
     }

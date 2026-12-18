@@ -9,7 +9,6 @@ import android.content.Context
 import android.os.Parcelable
 import androidx.room.ColumnInfo
 import androidx.room.Entity
-import androidx.room.PrimaryKey
 import com.aurora.extensions.requiresGMS
 import com.aurora.gplayapi.model.App
 import com.aurora.gplayapi.model.AppFile
@@ -24,9 +23,9 @@ import kotlinx.parcelize.TypeParceler
 
 @Parcelize
 @TypeParceler<AppFile, AppFileParceler>
-@Entity(tableName = "download")
+@Entity(tableName = "download", primaryKeys = ["packageName", "versionCode"])
 data class Download(
-    @PrimaryKey val packageName: String,
+    val packageName: String,
     val versionCode: Long,
     val offerType: Int,
     val isInstalled: Boolean,
@@ -47,6 +46,9 @@ data class Download(
     val downloadedAt: Long = 0,
     val requiresGMS: Boolean = false
 ) : Parcelable {
+    val key get() = "$packageName/$versionCode"
+    val notificationId get() = key.hashCode()
+
     val isFinished get() = status in DownloadStatus.finished
     val isRunning get() = status in DownloadStatus.running
     private val isSuccessful get() = status in DownloadStatus.installable

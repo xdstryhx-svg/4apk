@@ -75,6 +75,21 @@ object MigrationHelper {
         override fun migrate(db: SupportSQLiteDatabase) = migrateFrom15To16(db)
     }
 
+    val MIGRATION_16_17 = object : Migration(16, 17) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // Room runs migrations in a transaction. Let errors roll it back without losing rows.
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `download_new` (`packageName` TEXT NOT NULL, `versionCode` INTEGER NOT NULL, `offerType` INTEGER NOT NULL, `isInstalled` INTEGER NOT NULL, `displayName` TEXT NOT NULL, `iconURL` TEXT NOT NULL, `size` INTEGER NOT NULL, `id` INTEGER NOT NULL, `downloadStatus` TEXT NOT NULL, `progress` INTEGER NOT NULL, `speed` INTEGER NOT NULL, `timeRemaining` INTEGER NOT NULL, `totalFiles` INTEGER NOT NULL, `downloadedFiles` INTEGER NOT NULL, `fileList` TEXT NOT NULL, `sharedLibs` TEXT NOT NULL, `targetSdk` INTEGER NOT NULL, `downloadedAt` INTEGER NOT NULL, `requiresGMS` INTEGER NOT NULL, PRIMARY KEY(`packageName`, `versionCode`))"
+            )
+            db.execSQL(
+                "INSERT INTO download_new (`packageName`, `versionCode`, `offerType`, `isInstalled`, `displayName`, `iconURL`, `size`, `id`, `downloadStatus`, `progress`, `speed`, `timeRemaining`, `totalFiles`, `downloadedFiles`, `fileList`, `sharedLibs`, `targetSdk`, `downloadedAt`, `requiresGMS`) " +
+                    "SELECT `packageName`, `versionCode`, `offerType`, `isInstalled`, `displayName`, `iconURL`, `size`, `id`, `downloadStatus`, `progress`, `speed`, `timeRemaining`, `totalFiles`, `downloadedFiles`, `fileList`, `sharedLibs`, `targetSdk`, `downloadedAt`, `requiresGMS` FROM download"
+            )
+            db.execSQL("DROP TABLE download")
+            db.execSQL("ALTER TABLE download_new RENAME TO download")
+        }
+    }
+
     private const val TAG = "MigrationHelper"
 
     private fun migrateFrom1To2(database: SupportSQLiteDatabase) {

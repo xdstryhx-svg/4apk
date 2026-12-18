@@ -103,12 +103,13 @@ class DownloadWorker @AssistedInject constructor(
 ) : AuthWorker(authProvider, tokenProvider, context, workerParams) {
 
     companion object {
-        private const val NOTIFICATION_ID: Int = 200
-
         // Upper bound on automatic WorkManager retries for transient (network) failures
         // before the download is marked as failed and left for the user to retry.
         private const val MAX_DOWNLOAD_RETRIES = 5
     }
+
+    private val progressNotificationId: Int
+        get() = "$id/progress".hashCode()
 
     private lateinit var download: Download
     private lateinit var deliveryClient: PlayClient
@@ -157,7 +158,20 @@ class DownloadWorker @AssistedInject constructor(
 
         // Fetch required data for download
         try {
-            download = downloadDao.getDownload(inputData.getString(DownloadHelper.PACKAGE_NAME)!!)
+            download = inputData.getString(DownloadHelper.PACKAGE_NAME)!!.let { packageName ->
+                if (inputData.keyValueMap.containsKey(DownloadHelper.VERSION_CODE)) {
+                    downloadDao.getDownload(
+                        packageName,
+                        inputData.getLong(DownloadHelper.VERSION_CODE, -1)
+                    )
+                } else {
+                    downloadDao.getDownload(
+                        packageName,
+                        tags.first { it.startsWith("${DownloadHelper.VERSION_CODE}:") }
+                            .substringAfter(':').toLong()
+                    )
+                }
+            }
             deliveryClient = playClientFor(download.packageName)
         } catch (exception: Exception) {
             return onFailure(exception)
@@ -263,8 +277,8 @@ class DownloadWorker @AssistedInject constructor(
         totalBytes = files.sumOf { if (it in patchSources) patchEstimate(it) else it.size }
 
         // Update database with all latest purchases
-        downloadDao.updateFiles(download.packageName, download.fileList)
-        downloadDao.updateSharedLibs(download.packageName, download.sharedLibs)
+        downloadDao.updateFiles(download.packageName, download.versionCode, download.fileList)
+        downloadDao.updateSharedLibs(download.packageName, download.versionCode, download.sharedLibs)
 
         // Fail fast (and let the system free its cache) if there isn't room for the download,
         // instead of dying mid-write with a partial file. Only the not-yet-downloaded bytes
@@ -376,7 +390,7 @@ class DownloadWorker @AssistedInject constructor(
         val cancelReasons = listOf(STOP_REASON_USER, STOP_REASON_CANCELLED_BY_APP)
         if (isSAndAbove && stopReason in cancelReasons) return true
         return runCatching {
-            downloadDao.getDownload(download.packageName).status == DownloadStatus.CANCELLED
+            downloadDao.getDownload(download.packageName, download.versionCode).status == DownloadStatus.CANCELLED
         }.getOrDefault(false)
     }
 
@@ -451,6 +465,7 @@ class DownloadWorker @AssistedInject constructor(
                         AuroraApp.events.send(
                             InstallerEvent.Failed(
                                 packageName = download.packageName,
+                                versionCode = download.versionCode,
                                 error = userMessage,
                                 extra = exception.stackTraceToString()
                             )
@@ -460,7 +475,7 @@ class DownloadWorker @AssistedInject constructor(
             }
 
             // Remove all notifications
-            notificationManager.cancel(NOTIFICATION_ID)
+            notificationManager.cancel(progressNotificationId)
 
             return@withContext Result.success()
         }
@@ -562,6 +577,11 @@ class DownloadWorker @AssistedInject constructor(
                 is PlayException.RequiresAccount,
                 is PlayException.AppNotPurchased,
                 is PlayException.Unauthorized -> {
+                    Log.i(TAG, "Account-less delivery refused $packageName, using the account")
+                    deliveryClient = playClient
+                    resolveWith(playClient)
+                }
+                is PlayException.AppNotSupported if exception.code == 2 && !authProvider.isAnonymous -> {
                     Log.i(TAG, "Account-less delivery refused $packageName, using the account")
                     deliveryClient = playClient
                     resolveWith(playClient)
@@ -837,9 +857,10 @@ class DownloadWorker @AssistedInject constructor(
                     // re-purchases fresh URLs instead of hammering the dead one.
                     if (code == HTTP_FORBIDDEN || code == HTTP_GONE) {
                         Log.w(TAG, "Download URL for ${download.packageName} expired (code=$code)")
-                        downloadDao.updateFiles(download.packageName, emptyList())
+                        downloadDao.updateFiles(download.packageName, download.versionCode, emptyList())
                         downloadDao.updateSharedLibs(
                             download.packageName,
+                            download.versionCode,
                             download.sharedLibs.map { it.copy(fileList = emptyList()) }
                         )
                         throw ExpiredUrlException()
@@ -933,6 +954,7 @@ class DownloadWorker @AssistedInject constructor(
 
                 downloadDao.updateProgress(
                     download.packageName,
+                    download.versionCode,
                     download.progress,
                     download.speed,
                     download.timeRemaining
@@ -952,9 +974,9 @@ class DownloadWorker @AssistedInject constructor(
         }
 
         return if (isQAndAbove) {
-            ForegroundInfo(NOTIFICATION_ID, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ForegroundInfo(progressNotificationId, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(NOTIFICATION_ID, notification)
+            ForegroundInfo(progressNotificationId, notification)
         }
     }
 
@@ -969,7 +991,7 @@ class DownloadWorker @AssistedInject constructor(
     ) {
         // Update status in database
         download.status = status
-        downloadDao.updateStatus(download.packageName, status)
+        downloadDao.updateStatus(download.packageName, download.versionCode, status)
 
         when (status) {
             // Internal phases the user doesn't need a separate notification for: the ongoing
@@ -979,14 +1001,14 @@ class DownloadWorker @AssistedInject constructor(
             DownloadStatus.PURCHASING,
             DownloadStatus.VERIFYING,
             DownloadStatus.CANCELLED -> {
-                notificationManager.cancel(download.packageName.hashCode())
+                notificationManager.cancel(download.notificationId)
                 return
             }
 
             DownloadStatus.COMPLETED -> {
                 // Mark progress as 100 manually to avoid race conditions
                 download.progress = 100
-                downloadDao.updateProgress(download.packageName, 100, 0, 0)
+                downloadDao.updateProgress(download.packageName, download.versionCode, 100, 0, 0)
 
                 // Silently-installable apps install automatically and get a single
                 // "installed" notification afterwards, so a separate "download complete"
@@ -998,7 +1020,7 @@ class DownloadWorker @AssistedInject constructor(
                     download.targetSdk
                 )
                 if (!needsUserAction) {
-                    notificationManager.cancel(download.packageName.hashCode())
+                    notificationManager.cancel(download.notificationId)
                     return
                 }
             }
@@ -1017,7 +1039,7 @@ class DownloadWorker @AssistedInject constructor(
             message
         )
         notificationManager.notify(
-            if (isProgress) NOTIFICATION_ID else download.packageName.hashCode(),
+            if (isProgress) progressNotificationId else download.notificationId,
             notification
         )
 

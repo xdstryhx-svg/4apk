@@ -56,11 +56,15 @@ class UpdatesViewModel @Inject constructor(
     init {
         AuroraApp.events.installerEvent.onEach { event ->
             _installing.update {
+                val key = event.versionCode?.let { versionCode ->
+                    "${event.packageName}/$versionCode"
+                } ?: it.singleOrNull { key -> key.startsWith("${event.packageName}/") }
+                if (key == null) return@update it
                 when (event) {
-                    is InstallerEvent.Installing -> it + event.packageName
+                    is InstallerEvent.Installing -> it + key
                     is InstallerEvent.PendingUserAction,
                     is InstallerEvent.Installed,
-                    is InstallerEvent.Failed -> it - event.packageName
+                    is InstallerEvent.Failed -> it - key
 
                     else -> it
                 }
@@ -108,8 +112,8 @@ class UpdatesViewModel @Inject constructor(
         return requirement.isSufficient
     }
 
-    fun cancelDownload(packageName: String) {
-        viewModelScope.launch { downloadHelper.cancelDownload(packageName) }
+    fun cancelDownload(packageName: String, versionCode: Long) {
+        viewModelScope.launch { downloadHelper.cancelDownload(packageName, versionCode) }
     }
 
     fun cancelAll() {

@@ -31,8 +31,13 @@ abstract class InstallerBase(private val context: Context) : IInstaller {
 
         fun isSessionCancelled(sessionId: Int): Boolean = sessionId in cancelledSessions
 
-        fun notifyInstallation(context: Context, displayName: String, packageName: String) {
-            NotificationUtil.notifyInstalled(context, displayName, packageName)
+        fun notifyInstallation(
+            context: Context,
+            displayName: String,
+            packageName: String,
+            versionCode: Long? = null
+        ) {
+            NotificationUtil.notifyInstalled(context, displayName, packageName, versionCode)
         }
 
         fun getErrorString(context: Context, status: Int): String = when (status) {
@@ -88,7 +93,7 @@ abstract class InstallerBase(private val context: Context) : IInstaller {
 
     fun onInstallationSuccess() {
         download?.let {
-            notifyInstallation(context, it.displayName, it.packageName)
+            notifyInstallation(context, it.displayName, it.packageName, it.versionCode)
             if (Preferences.getBoolean(context, PREFERENCE_AUTO_DELETE)) {
                 PathUtil.getAppDownloadDir(context, it.packageName, it.versionCode)
                     .deleteRecursively()
@@ -101,6 +106,7 @@ abstract class InstallerBase(private val context: Context) : IInstaller {
         AuroraApp.events.send(
             InstallerEvent.Failed(
                 packageName = packageName,
+                versionCode = download?.takeIf { it.packageName == packageName }?.versionCode,
                 error = error,
                 extra = extra
             )

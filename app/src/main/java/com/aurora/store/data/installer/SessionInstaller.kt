@@ -68,15 +68,15 @@ class SessionInstaller @Inject constructor(
         override fun onActiveChanged(sessionId: Int, active: Boolean) {}
 
         override fun onProgressChanged(sessionId: Int, progress: Float) {
-            val packageName = enqueuedSessions
+            val sessionInfo = enqueuedSessions
                 .find { set -> set.any { it.sessionId == sessionId } }
-                ?.first()
-                ?.packageName
+                ?.last()
 
-            if (packageName != null && progress > 0.0) {
+            if (sessionInfo != null && progress > 0.0) {
                 AuroraApp.events.send(
                     InstallerEvent.Installing(
-                        packageName = packageName,
+                        packageName = sessionInfo.packageName,
+                        versionCode = sessionInfo.versionCode,
                         progress = progress
                     )
                 )

@@ -134,7 +134,7 @@ class DhizukuInstaller @Inject constructor(
     }
 
     // Sessions are in commit order: shared libraries first, main package last
-    private class InstallTask(val packageName: String) {
+    private class InstallTask(val packageName: String, val versionCode: Long) {
         val operationLock = Any()
         var phase = Phase.STAGING
         val sessions = mutableListOf<SessionInfo>()
@@ -165,6 +165,7 @@ class DhizukuInstaller @Inject constructor(
                 AuroraApp.events.send(
                     InstallerEvent.Installing(
                         packageName = task.packageName,
+                        versionCode = task.versionCode,
                         progress = progress
                     )
                 )
@@ -306,7 +307,7 @@ class DhizukuInstaller @Inject constructor(
         }
 
         // Registered before staging, so a concurrent request cannot start a second install
-        val task = InstallTask(download.packageName)
+        val task = InstallTask(download.packageName, download.versionCode)
         synchronized(queueLock) {
             if (tasks.containsKey(download.packageName)) {
                 Log.i(TAG, "${download.packageName} already queued")

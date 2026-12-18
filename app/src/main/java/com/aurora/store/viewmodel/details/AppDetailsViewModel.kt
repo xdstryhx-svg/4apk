@@ -179,7 +179,7 @@ class AppDetailsViewModel @Inject constructor(
 
     private val download = combine(app, downloadHelper.downloadsList) { a, list ->
         if (a?.packageName.isNullOrBlank()) return@combine null
-        list.find { d -> d.packageName == a.packageName }
+        list.find { d -> d.packageName == a.packageName && d.versionCode == a.versionCode }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // E-mail of the signed-in account; blank for anonymous sessions. Used to scope cached reviews.
@@ -238,14 +238,14 @@ class AppDetailsViewModel @Inject constructor(
                 _app.value = playClient.apps.details(packageName).copy(
                     isInstalled = PackageUtil.isInstalled(context, packageName)
                 )
-                val existingDownload = downloadHelper.getDownload(packageName)
+                val existingDownload = downloadHelper.getDownload(packageName, app.value!!.versionCode)
 
                 // A COMPLETED record for an app that is no longer installed means the app was
                 // installed then removed while Aurora held a stale record.
                 // Remove it so the live download observer doesn't lock the UI in Installing state
                 // indefinitely.
                 if (existingDownload?.status == DownloadStatus.COMPLETED && !isInstalled) {
-                    downloadHelper.removeDownload(packageName)
+                    downloadHelper.removeDownload(packageName, existingDownload.versionCode)
                     _state.value = defaultAppState
                 } else {
                     // Seed state from any in-flight download for this package so reopening
@@ -427,7 +427,7 @@ class AppDetailsViewModel @Inject constructor(
     }
 
     fun cancelDownload(app: App) {
-        viewModelScope.launch { downloadHelper.cancelDownload(app.packageName) }
+        viewModelScope.launch { downloadHelper.cancelDownload(app.packageName, app.versionCode) }
     }
 
     fun toggleFavourite(app: App) {
@@ -456,7 +456,10 @@ class AppDetailsViewModel @Inject constructor(
 
     private fun observeAppState() {
         AuroraApp.events.installerEvent
-            .filter { it.packageName == app.value?.packageName }
+            .filter {
+                it.packageName == app.value?.packageName &&
+                    (it.versionCode == null || it.versionCode == app.value?.versionCode)
+            }
             .onEach { event ->
                 if (event is InstallerEvent.Failed && !event.cancelled) {
                     _installError.value = InstallError(event.error, event.extra)

@@ -19,6 +19,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.PendingIntentCompat
 import androidx.core.content.getSystemService
+import androidx.core.net.toUri
 import com.aurora.Constants
 import com.aurora.store.ComposeActivity
 import com.aurora.store.R
@@ -179,11 +180,13 @@ object NotificationUtil {
 
         val cancelIntent = Intent(context, DownloadCancelReceiver::class.java).apply {
             putExtra(DownloadHelper.PACKAGE_NAME, download.packageName)
+            putExtra(DownloadHelper.VERSION_CODE, download.versionCode)
+            data = ("aurora://download/" + download.key).toUri()
         }
 
         val pendingCancelIntent = PendingIntentCompat.getBroadcast(
             context,
-            download.packageName.hashCode().absoluteValue,
+            download.notificationId.absoluteValue,
             cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT,
             false
@@ -204,7 +207,7 @@ object NotificationUtil {
                 builder.setCategory(Notification.CATEGORY_ERROR)
                 builder.setGroup(GROUP_FAILED)
                 builder.setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
-                builder.addAction(getRetryAction(context, download.packageName))
+                builder.addAction(getRetryAction(context, download.packageName, download.versionCode))
             }
 
             DownloadStatus.COMPLETED -> {
@@ -293,7 +296,8 @@ object NotificationUtil {
         context: Context,
         packageName: String,
         displayName: String,
-        content: String?
+        content: String?,
+        versionCode: Long? = null
     ): Notification = NotificationCompat.Builder(context, Constants.NOTIFICATION_CHANNEL_ALERTS)
         .setSmallIcon(R.drawable.ic_aurora)
         .setContentTitle(displayName)
@@ -302,17 +306,22 @@ object NotificationUtil {
         .setCategory(Notification.CATEGORY_ERROR)
         .setGroup(GROUP_FAILED)
         .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
-        .addAction(getRetryAction(context, packageName))
+        .addAction(getRetryAction(context, packageName, versionCode))
         .build()
 
     /**
      * Posts the grouped "app installed" notification and refreshes the group summary so a
      * bulk update collapses into a single "N apps installed" entry.
      */
-    fun notifyInstalled(context: Context, displayName: String, packageName: String) {
+    fun notifyInstalled(
+        context: Context,
+        displayName: String,
+        packageName: String,
+        versionCode: Long? = null
+    ) {
         val notificationManager = context.getSystemService<NotificationManager>()!!
         notificationManager.notify(
-            packageName.hashCode(),
+            appNotificationId(packageName, versionCode),
             getInstallNotification(context, displayName, packageName)
         )
         refreshGroupSummaries(context)
@@ -322,11 +331,12 @@ object NotificationUtil {
         context: Context,
         packageName: String,
         displayName: String,
-        confirmIntent: Intent
+        confirmIntent: Intent,
+        versionCode: Long
     ) {
         val pendingIntent = PendingIntentCompat.getActivity(
             context,
-            packageName.hashCode().absoluteValue,
+            appNotificationId(packageName, versionCode),
             confirmIntent,
             PendingIntent.FLAG_UPDATE_CURRENT,
             false
@@ -353,7 +363,7 @@ object NotificationUtil {
             .build()
 
         context.getSystemService<NotificationManager>()!!
-            .notify(packageName.hashCode(), notification)
+            .notify(appNotificationId(packageName, versionCode), notification)
     }
 
     /**
@@ -364,28 +374,37 @@ object NotificationUtil {
         context: Context,
         packageName: String,
         displayName: String,
-        content: String?
+        content: String?,
+        versionCode: Long? = null
     ) {
         val notificationManager = context.getSystemService<NotificationManager>()!!
         notificationManager.notify(
-            packageName.hashCode(),
-            getInstallerStatusNotification(context, packageName, displayName, content)
+            appNotificationId(packageName, versionCode),
+            getInstallerStatusNotification(context, packageName, displayName, content, versionCode)
         )
         refreshGroupSummaries(context)
     }
 
+    private fun appNotificationId(packageName: String, versionCode: Long?): Int =
+        if (versionCode == null) packageName.hashCode() else "$packageName/$versionCode".hashCode()
+
     /**
-     * Cancels the per-app notification for [packageName] (e.g. once the user retries a failed
-     * install) and reconciles the group summaries.
+     * Clears only this version's notification and reconciles the group summaries.
      */
-    fun clearAppNotification(context: Context, packageName: String) {
-        context.getSystemService<NotificationManager>()!!.cancel(packageName.hashCode())
+    fun clearAppNotification(context: Context, packageName: String, versionCode: Long) {
+        context.getSystemService<NotificationManager>()!!.cancel(appNotificationId(packageName, versionCode))
         refreshGroupSummaries(context)
     }
 
-    private fun getRetryAction(context: Context, packageName: String): NotificationCompat.Action {
+    private fun getRetryAction(
+        context: Context,
+        packageName: String,
+        versionCode: Long?
+    ): NotificationCompat.Action {
         val intent = Intent(context, DownloadRetryReceiver::class.java).apply {
             putExtra(DownloadHelper.PACKAGE_NAME, packageName)
+            versionCode?.let { putExtra(DownloadHelper.VERSION_CODE, it) }
+            data = "aurora://download/$packageName/$versionCode".toUri()
         }
         val pendingIntent = PendingIntentCompat.getBroadcast(
             context,
@@ -683,10 +702,11 @@ object NotificationUtil {
     private fun getInstallIntent(context: Context, download: Download): PendingIntent? {
         val intent = Intent(context, InstallActivity::class.java).apply {
             putExtra(Constants.PARCEL_DOWNLOAD, download)
+            data = ("aurora://install/" + download.key).toUri()
         }
         return PendingIntentCompat.getActivity(
             context,
-            download.packageName.hashCode(),
+            download.notificationId,
             intent,
             PendingIntent.FLAG_CANCEL_CURRENT,
             false

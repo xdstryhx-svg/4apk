@@ -52,9 +52,6 @@ class ExportWorker @AssistedInject constructor(
         private const val VERSION_CODE = "VERSION_CODE"
         private const val DISPLAY_NAME = "DISPLAY_NAME"
 
-        private const val NOTIFICATION_ID = 500
-        private const val NOTIFICATION_ID_FGS = 501
-
         // Large copy buffer to keep throughput high when bundling multi-GB exports
         private const val BUFFER_SIZE = 1024 * 1024
 
@@ -79,7 +76,7 @@ class ExportWorker @AssistedInject constructor(
             Log.i(TAG, "Exporting download for ${download.packageName}/${download.versionCode}")
             // Keep any in-progress export for the same app so re-tapping does not queue duplicates
             WorkManager.getInstance(context).enqueueUniqueWork(
-                "$TAG/${download.packageName}",
+                "$TAG/${download.key}",
                 ExistingWorkPolicy.KEEP,
                 oneTimeWorkRequest
             )
@@ -102,15 +99,7 @@ class ExportWorker @AssistedInject constructor(
         }
 
         try {
-            val download = downloadDao.getDownload(packageName)
-
-            // The download row is keyed by package name only, so guard against it having
-            // been replaced by a manual download of a different version between enqueue and
-            // execution; the old version's file list is no longer available to export.
-            if (download.versionCode != versionCode) {
-                Log.e(TAG, "Download for $packageName is no longer version $versionCode, bailing!")
-                return fail(displayName ?: packageName, uri)
-            }
+            val download = downloadDao.getDownload(packageName, versionCode)
 
             val entries = PathUtil.getExportableFiles(context, download)
             if (entries.isEmpty()) {
@@ -135,9 +124,9 @@ class ExportWorker @AssistedInject constructor(
     private fun exportForegroundInfo(displayName: String?, progress: Int = -1): ForegroundInfo {
         val notification = NotificationUtil.getExportNotification(context, displayName, progress)
         return if (isQAndAbove) {
-            ForegroundInfo(NOTIFICATION_ID_FGS, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ForegroundInfo("$id/foreground".hashCode(), notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(NOTIFICATION_ID_FGS, notification)
+            ForegroundInfo("$id/foreground".hashCode(), notification)
         }
     }
 
@@ -154,7 +143,7 @@ class ExportWorker @AssistedInject constructor(
 
     private fun notifyStatus(packageName: String, uri: Uri, success: Boolean = true) {
         notificationManager.notify(
-            NOTIFICATION_ID,
+            "$id/result".hashCode(),
             NotificationUtil.getExportStatusNotification(
                 context,
                 packageName,

@@ -57,9 +57,9 @@ class DownloadsViewModel @Inject constructor(
         sort.save(context)
     }
 
-    fun cancel(packageName: String) {
+    fun cancel(packageName: String, versionCode: Long) {
         viewModelScope.launch(NonCancellable) {
-            downloadHelper.cancelDownload(packageName)
+            downloadHelper.cancelDownload(packageName, versionCode)
         }
     }
 

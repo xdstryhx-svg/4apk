@@ -93,7 +93,7 @@ fun DownloadsScreen(
         onCancelAll = { viewModel.cancelAll() },
         onForceClearAll = { viewModel.clearAll() },
         onClearFinished = { viewModel.clearFinished() },
-        onCancel = { packageName -> viewModel.cancel(packageName) },
+        onCancel = { download -> viewModel.cancel(download.packageName, download.versionCode) },
         onInstall = { download -> viewModel.install(download) },
         onClear = { download ->
             viewModel.clear(download.packageName, download.versionCode)
@@ -111,7 +111,7 @@ private fun ScreenContent(
     sort: DownloadSort = DownloadSort(),
     onSortChange: (DownloadSort) -> Unit = {},
     onNavigateTo: (Destination) -> Unit = {},
-    onCancel: (packageName: String) -> Unit = {},
+    onCancel: (Download) -> Unit = {},
     onClear: (download: Download) -> Unit = {},
     onExport: (download: Download) -> Unit = {},
     onInstall: (download: Download) -> Unit = {},
@@ -146,7 +146,7 @@ private fun ScreenContent(
             download = target,
             onDismiss = { actionsTarget = null },
             onShowDetails = { onNavigateTo(Destination.AppDetails(target.packageName)) },
-            onCancel = { onCancel(target.packageName) },
+            onCancel = { onCancel(target) },
             onInstall = { onInstall(target) },
             onExport = { onExport(target) },
             onClear = { onClear(target) }
@@ -210,7 +210,7 @@ private fun ScreenContent(
                             ) {
                                 items(
                                     count = downloads.itemCount,
-                                    key = downloads.itemKey { it.packageName }
+                                    key = downloads.itemKey { it.key }
                                 ) { index ->
                                     downloads[index]?.let { download ->
                                         DownloadListItem(
